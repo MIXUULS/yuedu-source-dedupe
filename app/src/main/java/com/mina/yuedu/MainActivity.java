@@ -70,6 +70,8 @@ public class MainActivity extends AppCompatActivity {
   private MaterialButton btnParse, btnStop, btnCheck, btnImport, btnSave;
   /** 主界面的「检测重定向同站」入口（Issue #1 用户反馈：原来在二级菜单不好找）。 */
   private MaterialButton btnRedirectCheck;
+  /** 主界面的「检测内容相似书源」入口。 */
+  private MaterialButton btnContentSimilarity;
 
   // 这几个容器在配置变更（深色模式切换）时要整体保留，因此不能是 final：
   // onCreate 里若拿到保留的 SessionState 就直接接管它的实例，避免重新导入。
@@ -650,6 +652,7 @@ public class MainActivity extends AppCompatActivity {
     sliderConcurrency = root.findViewById(R.id.sliderConcurrency);
     btnParse = root.findViewById(R.id.btnParse);
     btnRedirectCheck = root.findViewById(R.id.btnRedirectCheck);
+    btnContentSimilarity = root.findViewById(R.id.btnContentSimilarity);
     btnStop = root.findViewById(R.id.btnStop);
     btnCheck = root.findViewById(R.id.btnCheck);
     btnImport = root.findViewById(R.id.btnImport);
@@ -698,6 +701,9 @@ public class MainActivity extends AppCompatActivity {
     btnParse.setOnClickListener(v -> startParse());
     if (btnRedirectCheck != null) {
       btnRedirectCheck.setOnClickListener(v -> checkRedirectDuplicates());
+    }
+    if (btnContentSimilarity != null) {
+      btnContentSimilarity.setOnClickListener(v -> checkContentSimilarity());
     }
     btnStop.setOnClickListener(v -> stopCurrentTask());
     btnCheck.setOnClickListener(v -> showCheckDialog());
@@ -932,6 +938,7 @@ public class MainActivity extends AppCompatActivity {
   private void setTaskRunning(boolean running) {
     btnParse.setEnabled(!running);
     if (btnRedirectCheck != null) btnRedirectCheck.setEnabled(!running);
+    if (btnContentSimilarity != null) btnContentSimilarity.setEnabled(!running);
     btnCheck.setEnabled(!running);
     btnImport.setEnabled(!running && result != null && !result.getRetained().isEmpty());
     btnSave.setEnabled(!running && result != null && !result.getRetained().isEmpty());
@@ -2456,6 +2463,280 @@ public class MainActivity extends AppCompatActivity {
           toast("已复制");
         })
         .setPositiveButton("合并冗余 " + totalDup + " 条", (d, w) -> mergeRedirectGroups(groups))
+        .setNeutralButton("修复 URL", (d, w) -> rewriteRedirectedUrls(groups))
+        .show();
+  }
+
+  /**
+   * 把书源里所有「旧域名」改写成「新域名」（重定向修复）。
+   *
+   * 与「合并冗余」的区别：
+   * <ul>
+   *   <li>合并冗余 = 同一套内容只留一条，删掉多余的</li>
+   *   <li>修复 URL = 保留所有书源，但把它们指向的旧域名换掉，
+   *       这样每个书源都能继续用</li>
+   * </ul>
+   * 为什么需要修复：书源里不只有 bookSourceUrl，规则字段（searchUrl、
+   * ruleSearch、exploreUrl）里也硬编码着旧域名，只改 URL 不改规则照样失效。
+   */
+  private void rewriteRedirectedUrls(List<RedirectCluster.Group> groups) {
+    final Map<String, String> hostMap = UrlRewriter.hostMapFrom(groups);
+    if (hostMap.isEmpty()) { toast("没有可修复的域名映射"); return; }
+
+    new MaterialAlertDialogBuilder(this)
+        .setTitle("修复书源域名")
+        .setMessage("将把 " + hostMap.size() + " 个旧域名在书源里全部替换为新域名，"
+            + "包括 searchUrl、规则、发现地址等所有字段。\n\n"
+            + "与「合并冗余」不同：这个操作**不删除**任何书源，"
+            + "只是让它们指向还能用的域名。\n\n"
+            + "此操作只影响当前列表，不改磁盘原文件。")
+        .setNegativeButton("取消", null)
+        .setPositiveButton("修复", (d, w) -> {
+          final List<SourceRecord> all;
+          synchronized (buckets) { all = buckets.all(); }
+          if (all.isEmpty()) { toast("没有书源"); return; }
+
+          new Thread(() -> {
+            int changedCount = 0;
+            long fieldsChanged = 0;
+            List<SourceRecord> patched = new ArrayList<>(all.size());
+            for (SourceRecord s : all) {
+              UrlRewriter.Rewrite r = UrlRewriter.rewrite(s, hostMap);
+              if (r.changed()) {
+                changedCount++;
+                fieldsChanged += r.changedFields.size();
+                patched.add(new SourceRecord(s.getOrder(), s.getName(),
+                    strOf(r.patched.get("bookSourceUrl")), r.patched));
+              } else {
+                patched.add(s);
+              }
+            }
+            final int cc = changedCount;
+            final long fc = fieldsChanged;
+            final List<SourceRecord> result2 = patched;
+
+            runOnUiThread(() -> {
+              if (state.isDestroyed() || isFinishing()) return;
+              synchronized (buckets) {
+                List<SourceRecord> locals = buckets.localSnapshot();
+                List<SourceRecord> nets = buckets.networkSnapshot();
+                // 按 URL 建索引，原地替换成修复后的版本
+                Map<String, SourceRecord> fixed = new HashMap<>();
+                for (SourceRecord p : result2) {
+                  if (p.getUrl() != null) fixed.put(p.getUrl(), p);
+                }
+                List<SourceRecord> newLocal = new ArrayList<>(locals.size());
+                for (SourceRecord s : locals) {
+                  SourceRecord f = s.getUrl() == null ? null : fixed.get(s.getUrl());
+                  newLocal.add(f != null ? f : s);
+                }
+                List<SourceRecord> newNet = new ArrayList<>(nets.size());
+                for (SourceRecord s : nets) {
+                  SourceRecord f = s.getUrl() == null ? null : fixed.get(s.getUrl());
+                  newNet.add(f != null ? f : s);
+                }
+                buckets.clearAll();
+                buckets.addLocal(newLocal);
+                buckets.addNetwork(newNet);
+              }
+              recompute(partial);
+              toast("已修复 " + cc + " 条书源的域名（共改动 " + fc + " 个字段）");
+            });
+          }, "url-rewrite").start();
+        })
+        .show();
+  }
+
+  private static String strOf(Object o) {
+    return o == null ? null : String.valueOf(o);
+  }
+
+  /**
+   * 内容相似度检测：抓各站首页，比较长中文句子重合度。
+   *
+   * 与「重定向检测」互补：
+   * <ul>
+   *   <li>重定向检测 = 域名跳转到同一处（看网络层）</li>
+   *   <li>内容相似检测 = 内容一模一样但域名毫不相干（看内容层）</li>
+   * </ul>
+   * 后者能抓出「换域名重建的镜像站」这类重定向查不到的重复。
+   */
+  private void checkContentSimilarity() {
+    final List<SourceRecord> list;
+    synchronized (buckets) {
+      list = result != null ? new ArrayList<>(result.getRetained()) : buckets.all();
+    }
+    if (list.isEmpty()) { toast("没有可检测的书源"); return; }
+    if (state.isFetchRunning() || state.isCheckRunning()) {
+      toast("有任务在运行，请先停止");
+      return;
+    }
+
+    new MaterialAlertDialogBuilder(this)
+        .setTitle("检测内容相似书源")
+        .setMessage("有些书源换了个域名重建，域名毫无关系但内容一模一样，"
+            + "只看域名查不出来。这个功能抓各站首页正文，比较「长中文句子」的重合度。\n\n"
+            + "· 需要联网，会下载 " + list.size() + " 个首页（只取文字，图片不要）\n"
+            + "· 靠 JS 渲染的站抓不到文字，会被跳过\n"
+            + "· 结果只作建议，不自动改书源")
+        .setNegativeButton("取消", null)
+        .setPositiveButton("开始检测", (d, w) -> runContentSimilarity(list))
+        .show();
+  }
+
+  /** 执行内容相似度检测。 */
+  private void runContentSimilarity(final List<SourceRecord> list) {
+    setTaskRunning(true);
+    updateBackgroundTask("内容相似检测：准备中…");
+
+    // 进度弹窗
+    LinearLayout box = new LinearLayout(this);
+    box.setOrientation(LinearLayout.VERTICAL);
+    box.setPadding(dp(20), dp(12), dp(20), dp(4));
+    final TextView progressText = new TextView(this);
+    progressText.setText("正在准备…");
+    progressText.setTextSize(14);
+    box.addView(progressText);
+    final LinearProgressIndicator bar = new LinearProgressIndicator(this);
+    bar.setIndeterminate(true);
+    LinearLayout.LayoutParams barLp = new LinearLayout.LayoutParams(
+        LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+    barLp.topMargin = dp(12);
+    box.addView(bar, barLp);
+
+    final AlertDialog dlg = new MaterialAlertDialogBuilder(this)
+        .setTitle("检测内容相似书源")
+        .setView(box)
+        .setNegativeButton("取消", (d, w) -> { /* 见下：置取消标志 */ })
+        .setCancelable(false)
+        .create();
+    dlg.show();
+
+    final boolean[] cancelled = {false};
+    dlg.setOnDismissListener(d -> cancelled[0] = true);
+
+    new Thread(() -> {
+      // 按 host 去重：同一个站只抓一次
+      Map<String, String> hostToUrl = new LinkedHashMap<>();
+      for (SourceRecord s : list) {
+        String u = UrlRecovery.recover(s);
+        if (u == null) continue;
+        String h = UrlRewriter.normalizeHost(u);
+        if (h != null && !hostToUrl.containsKey(h)) hostToUrl.put(h, h);
+      }
+      final List<String> hosts = new ArrayList<>(hostToUrl.keySet());
+      final int total = hosts.size();
+
+      List<HtmlSimilarity.Fingerprint> prints = new ArrayList<>();
+      int done = 0;
+      for (String host : hosts) {
+        if (cancelled[0] || state.isDestroyed()) break;
+        String html = fetchHomepageQuietly(host);
+        if (html != null) {
+          Set<String> sents = HtmlSimilarity.extractSentences(html);
+          if (!sents.isEmpty()) {
+            prints.add(new HtmlSimilarity.Fingerprint(host, sents));
+          }
+        }
+        done++;
+        final int dn = done;
+        if (dn % 3 == 0 || dn == total) {
+          runOnUiThread(() -> {
+            if (state.isDestroyed()) return;
+            updateBackgroundTask("内容相似检测：" + dn + "/" + total);
+            if (dlg.isShowing()) {
+              progressText.setText("已抓取 " + dn + " / " + total + " 个站点");
+              bar.setIndeterminate(false);
+              bar.setMax(Math.max(1, total));
+              bar.setProgressCompat(dn, true);
+            }
+          });
+        }
+      }
+
+      final HtmlSimilarity.Clusters clusters =
+          HtmlSimilarity.cluster(prints, HtmlSimilarity.DEFAULT_THRESHOLD);
+      final int usableCount = prints.size();
+
+      runOnUiThread(() -> {
+        if (state.isDestroyed() || isFinishing()) return;
+        if (dlg.isShowing()) dlg.dismiss();
+        setTaskRunning(false);
+        updateBackgroundTask("");
+        showContentSimilarityResult(clusters, usableCount, total, cancelled[0]);
+      });
+    }, "content-similarity").start();
+  }
+
+  /** 抓一个首页，失败返回 null（静默）。 */
+  private String fetchHomepageQuietly(String host) {
+    java.net.HttpURLConnection conn = null;
+    try {
+      java.net.URL url = new java.net.URL(host);
+      conn = (java.net.HttpURLConnection) url.openConnection();
+      conn.setRequestMethod("GET");
+      conn.setConnectTimeout(8000);
+      conn.setReadTimeout(12000);
+      conn.setInstanceFollowRedirects(true);
+      conn.setRequestProperty("User-Agent",
+          "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+              + "(KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36");
+      conn.setRequestProperty("Accept-Language", "zh-CN,zh;q=0.9");
+      int code = conn.getResponseCode();
+      if (code < 200 || code >= 400) return null;
+      try (java.io.InputStream in = conn.getInputStream();
+           java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream()) {
+        byte[] buf = new byte[8192];
+        int n;
+        int total = 0;
+        while ((n = in.read(buf)) >= 0) {
+          total += n;
+          if (total > 600 * 1024) break;   // 只看首页前 600KB，足够提取正文
+          out.write(buf, 0, n);
+        }
+        return new String(out.toByteArray(), "UTF-8");
+      }
+    } catch (Exception e) {
+      return null;
+    } finally {
+      if (conn != null) conn.disconnect();
+    }
+  }
+
+  /** 展示内容相似结果。 */
+  private void showContentSimilarityResult(HtmlSimilarity.Clusters clusters,
+                                           int usable, int total, boolean cancelled) {
+    StringBuilder sb = new StringBuilder();
+    sb.append("抓取 ").append(total).append(" 个站点，其中 ")
+        .append(usable).append(" 个提取到有效正文");
+    if (cancelled) sb.append("（已取消，结果为已抓取部分）");
+    sb.append("\n\n");
+
+    if (clusters.isEmpty()) {
+      sb.append("没有发现内容高度相似的书源。\n\n");
+      sb.append("提示：这个检测靠首页正文的中文句子比对，\n")
+          .append("靠 JavaScript 渲染内容的站点抓不到文字，不会参与比较。");
+    } else {
+      for (Map.Entry<String, List<String>> e : clusters.groups.entrySet()) {
+        sb.append("【").append(e.getKey()).append("】")
+            .append(e.getValue().size()).append(" 个站内容雷同：\n");
+        for (String u : e.getValue()) sb.append("  · ").append(u).append("\n");
+        sb.append("\n");
+      }
+      sb.append("这些站点内容高度重合，很可能是同一套镜像。\n")
+          .append("建议保留一个，其余的可以移除或合并。");
+    }
+
+    final String text = sb.toString();
+    new MaterialAlertDialogBuilder(this)
+        .setTitle("内容相似检测结果")
+        .setMessage(text)
+        .setNegativeButton("关闭", null)
+        .setNeutralButton("复制结果", (d, w) -> {
+          ClipboardManager cm = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+          cm.setPrimaryClip(ClipData.newPlainText("内容相似检测", text));
+          toast("已复制");
+        })
         .show();
   }
 

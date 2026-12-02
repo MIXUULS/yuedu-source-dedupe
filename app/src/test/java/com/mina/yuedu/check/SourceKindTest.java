@@ -92,4 +92,31 @@ public class SourceKindTest {
     assertEquals("分组写小说但类型是图片，仍应按图片处理",
         SourceKind.COMIC, SourceKind.of(src("小说站", 2, "小说")));
   }
+
+  // ---------- 关键词扩充后的边界（避免泛词误判） ----------
+
+  /** 同时含「漫画」和「阅读」时，应按漫画（具体形态优先于泛称）。 */
+  @Test public void comicBeatsGenericReadingWord() {
+    assertEquals(SourceKind.COMIC, SourceKind.of(src("番茄阅读漫画", 0, null)));
+  }
+
+  /** 「动漫」归视频（番剧），不是漫画。 */
+  @Test public void animeGoesToVideo() {
+    assertEquals(SourceKind.VIDEO, SourceKind.of(src("某动漫站", 0, null)));
+  }
+
+  /** 「听书」识别为音频。 */
+  @Test public void audiobookKeyword() {
+    assertEquals(SourceKind.AUDIO, SourceKind.of(src("某某听书", 0, null)));
+  }
+
+  /** 「网盘」识别为文件。 */
+  @Test public void netdiskGoesToFile() {
+    assertEquals(SourceKind.FILE, SourceKind.of(src("某网盘资源", 0, null)));
+  }
+
+  /** 只写「阅读」的按小说处理。 */
+  @Test public void genericReadingIsNovel() {
+    assertEquals(SourceKind.NOVEL, SourceKind.of(src("某某阅读", 0, null)));
+  }
 }

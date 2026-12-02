@@ -153,7 +153,7 @@ txtshuku.info  ← liudatxt.net / txtshuku.org / liudatxt.la / liudatxt.com
 
 | | |
 |---|---|
-| 当前版本 | **v3.7.6** (versionCode 316) |
+| 当前版本 | **v3.7.7** (versionCode 317) |
 | 安装包 | ~2 MB（R8 压缩 + 正式签名） |
 | 系统要求 | Android 7.0+ (minSdk 24) |
 | 对比上游 | 上游 v3.0.5 约 6.8 MB |

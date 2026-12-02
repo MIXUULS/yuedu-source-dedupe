@@ -209,6 +209,16 @@
                     android:layout_marginTop="4dp"
                     android:text="检测重定向同站（需联网）" />
 
+                <!-- 内容相似检测：抓出「换了域名但内容一样」的镜像站，
+                     重定向检测查不到这类 -->
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnContentSimilarity"
+                    style="@style/Widget.Material3.Button.OutlinedButton"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="4dp"
+                    android:text="检测内容相似书源（需联网）" />
+
                 <com.google.android.material.button.MaterialButton
                     android:id="@+id/btnShare"
                     style="@style/Widget.Material3.Button.TextButton"

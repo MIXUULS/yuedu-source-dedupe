@@ -113,16 +113,39 @@ public enum SourceKind {
     return null;
   }
 
+  /**
+   * 按关键词推断内容形态。
+   *
+   * 关键词库部分参考 Issue #1 用户提供的分组脚本——它维护了一套相当完整的
+   * 书源名正则表，实际覆盖率比原先的十几个词好得多。
+   * 这里只取「内容形态」相关的部分（视频/漫画/音频/文件/小说），
+   * 不引入「正版/代理/特殊」这类主观标签：那属于分组偏好，不该由工具替用户决定。
+   */
   static SourceKind fromHint(String raw) {
     if (raw == null) return null;
     String s = raw.trim();
     if (s.isEmpty()) return null;
     String low = s.toLowerCase(Locale.ROOT);
-    if (containsAny(low, s, "视频", "影视", "短剧", "电影", "video")) return VIDEO;
-    if (containsAny(low, s, "漫画", "动漫", "comic", "image", "图片")) return COMIC;
-    if (containsAny(low, s, "听书", "有声", "音频", "audio", "music")) return AUDIO;
-    if (containsAny(low, s, "文件", "file")) return FILE;
-    if (containsAny(low, s, "小说", "文本", "novel")) return NOVEL;
+
+    // 视频：影视/直播/动漫（动漫归视频，因为它多是番剧而非漫画）
+    if (containsAny(low, s, "视频", "影视", "影视", "短剧", "电影", "电视", "影院",
+        "影音", "直播", "传媒", "动漫", "番剧", "video", "tv")) return VIDEO;
+
+    // 漫画：明确写漫画/韩漫/图源的
+    if (containsAny(low, s, "漫画", "韩漫", "漫蛙", "看漫", "comic", "manga",
+        "image", "图片", "写真", "图集", "图画", "图库", "壁纸", "画册", "套图") ) return COMIC;
+
+    // 音频：有声/听书/音乐
+    if (containsAny(low, s, "听书", "有声", "音频", "朗读", "评书", "相声",
+        "audio", "music", "mp3", "fm")) return AUDIO;
+
+    // 文件：下载/网盘/文档
+    if (containsAny(low, s, "文件", "下载", "网盘", "文档", "pdf", "txt", "zip",
+        "直链", "file", "download")) return FILE;
+
+    if (containsAny(low, s, "小说", "文本", "文学", "书城", "书屋", "书库",
+        "阅读", "novel", "book")) return NOVEL;
+
     return null;
   }
 
