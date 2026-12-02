@@ -35,8 +35,14 @@ public final class UrlRecovery {
   public static String recover(SourceRecord source) {
     if (source == null) return null;
 
+    // 1. bookSourceUrl 本身 —— 但必须是真正的 http(s) 地址。
+    //
+    // Issue #1 用户反馈：有些书源的 bookSourceUrl 是「标签文字」而不是网址，
+    // 例如 "🌙 番茄酱"、"DQuestQBall#001"，真实地址在 searchUrl 里。
+    // 原来只要字段非空就直接返回，这类源会被 UrlNormalizer 判 INVALID_URL 后丢弃，
+    // 表现为「导入 N 条但只剩 M 条」。所以这里要校验它是否真是 URL。
     String direct = trimToNull(source.getUrl());
-    if (direct != null) return direct;
+    if (direct != null && looksLikeHttpUrl(direct)) return direct;
 
     Map<String, Object> raw = source.getRaw();
     if (raw == null) return null;
@@ -63,8 +69,56 @@ public final class UrlRecovery {
     return trimToNull(source == null ? null : source.getUrl()) == null && recover(source) != null;
   }
 
-  /** 从规则对象里取 baseUrl。 */
-  private static String baseUrlIn(Object rule) {
+  /**
+   * 判断字符串是否像一个真正的 http(s) 地址。
+   *
+   * 只做「够用」的校验，目标是区分「网址」和「标签文字」：
+   * <pre>
+   *   "https://a.com"            ✓
+   *   "http://a.com/path?x=1"    ✓
+   *   "https://a.com#简体"        ✓（# 是身份标签，属合法写法）
+   *   "🌙 番茄酱"                 ✗
+   *   "DQuestQBall#001"          ✗
+   *   "/relative/path"           ✗
+   * </pre>
+   *
+   * 不追求严格（比如不校验 TLD 是否存在），因为书源里存在内网地址、
+   * 带端口、IP 直连等各种写法，过度校验反而会误杀。
+   */
+  static boolean looksLikeHttpUrl(String s) {
+    if (s == null) return false;
+    String t = s.trim();
+    if (t.isEmpty()) return false;
+    String lower = t.toLowerCase(java.util.Locale.ROOT);
+    if (!lower.startsWith("http://") && !lower.startsWith("https://")) return false;
+
+    // scheme:// 之后必须有主机名（到第一个 / ? # 为止）
+    int start = lower.startsWith("https://") ? 8 : 7;
+    if (t.length() <= start) return false;
+    String rest = t.substring(start);
+    int end = rest.length();
+    for (int i = 0; i < rest.length(); i++) {
+      char c = rest.charAt(i);
+      if (c == '/' || c == '?' || c == '#') { end = i; break; }
+    }
+    String host = rest.substring(0, end).trim();
+    if (host.isEmpty()) return false;
+
+    // 去掉 userInfo 与端口
+    int at = host.lastIndexOf('@');
+    if (at >= 0) host = host.substring(at + 1);
+    int colon = host.lastIndexOf(':');
+    if (colon > 0 && host.substring(colon + 1).matches("\\d{1,5}")) {
+      host = host.substring(0, colon);
+    }
+    if (host.isEmpty()) return false;
+
+    // 主机至少要有一个点（域名）或是纯 IP；纯字母的「标签」不算
+    if (host.matches("[0-9.]+")) return true;              // IPv4
+    return host.contains(".");
+  }
+
+  /** 从规则对象里取 baseUrl。 */  private static String baseUrlIn(Object rule) {
     if (!(rule instanceof Map)) {
       // 规则也可能是字符串形式（部分书源用 JSON 字符串存规则）
       return null;

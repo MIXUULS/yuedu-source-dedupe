@@ -101,7 +101,23 @@ public final class ExportPayloadBuilder {
 
     List<String> parts = new ArrayList<>(Arrays.asList(gs.isEmpty() ? new String[0] : gs.split(",")));
     String kindLabel = kind == null ? null : kind.label;
-    if (kindLabel != null && !kindLabel.isEmpty()) {
+
+    // 合并重复分组（Issue #1 用户反馈）：
+    // 原实现会同时写入「漫画」和「✔2026-11-28漫画（75）」两条，
+    // 阅读 App 里就变成两个分组，纯属干扰。
+    // 标记里已经含分类名，所以：若标记包含该分类名，就不再单独保留分类标签。
+    boolean markCarriesKind = kindLabel != null && !kindLabel.isEmpty()
+        && mark != null && mark.contains(kindLabel);
+
+    if (markCarriesKind) {
+      // 去掉与标记重复的分类标签（用户在原文里自己写的也一并去掉，
+      // 否则「漫画」+「✔…漫画（75）」仍是两个分组）
+      List<String> kept = new ArrayList<>(parts.size());
+      for (String part : parts) {
+        if (part != null && !part.trim().equals(kindLabel)) kept.add(part);
+      }
+      parts = kept;
+    } else if (kindLabel != null && !kindLabel.isEmpty()) {
       boolean hasKind = false;
       for (String part : parts) {
         if (part.trim().equals(kindLabel)) { hasKind = true; break; }

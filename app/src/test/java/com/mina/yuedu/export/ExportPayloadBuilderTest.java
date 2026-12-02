@@ -53,7 +53,7 @@ public class ExportPayloadBuilderTest {
     List<Object> payload = ExportPayloadBuilder.build(
         Collections.singletonList(novel("0", "A", "https://a.com", "自用")), null, STAMP);
     String group = String.valueOf(first(payload).get("bookSourceGroup"));
-    assertEquals("自用,小说,✔" + STAMP + "小说（1）", group);
+    assertEquals("自用,✔" + STAMP + "小说（1）", group);
   }
 
   /** 回归 1：日期标记不能被分类标签那一步覆盖掉。 */
@@ -70,7 +70,7 @@ public class ExportPayloadBuilderTest {
     List<Object> payload = ExportPayloadBuilder.build(
         Collections.singletonList(novel("0", "A", "https://a.com", "小说")), null, STAMP);
     String group = String.valueOf(first(payload).get("bookSourceGroup"));
-    assertEquals("小说,✔" + STAMP + "小说（1）", group);
+    assertEquals("✔" + STAMP + "小说（1）", group);
   }
 
   /** 回归 2：旧日期标记要清掉，不能层层堆叠。 */
@@ -81,7 +81,7 @@ public class ExportPayloadBuilderTest {
     String group = String.valueOf(first(payload).get("bookSourceGroup"));
     assertFalse("旧日期标记必须被清除", group.contains("2025-1-1"));
     assertTrue("新日期标记必须在", group.contains("✔" + STAMP));
-    assertEquals("自用,小说,✔" + STAMP + "小说（1）", group);
+    assertEquals("自用,✔" + STAMP + "小说（1）", group);
   }
 
   /** 空分组不应产生前导逗号。 */

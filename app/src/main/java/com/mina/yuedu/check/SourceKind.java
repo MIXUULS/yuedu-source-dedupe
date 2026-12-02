@@ -50,13 +50,50 @@ public enum SourceKind {
 
   public static SourceKind of(SourceRecord source) {
     if (source == null) return NOVEL;
-    SourceKind fromField = fromTypeField(source.getRaw().get("bookSourceType"));
+    Object rawType = source.getRaw().get("bookSourceType");
+    int typeInt = typeIntOf(rawType);
+
+    // bookSourceType=2 在 legado 里表示「图片」，不专指漫画——视频、写真、图集
+    // 都会标 2（Issue #1 用户反馈）。
+    // 所以类型 2 先看分组名/书源名里有没有更明确的媒体类型线索；
+    // 只有指向视频/音频/文件时才覆盖，指向「小说」这类泛称时仍按漫画
+    // （否则 type=2 但分组写着「小说」的源会被错判成小说）。
+    if (typeInt == TYPE_IMAGE) {
+      SourceKind hint = fromHint(source.rawString("bookSourceGroup"));
+      if (isConcreteMedia(hint)) return hint;
+      hint = fromHint(source.getName());
+      if (isConcreteMedia(hint)) return hint;
+      return COMIC;   // 图片类默认按漫画（最常见的图片源）
+    }
+
+    SourceKind fromField = fromTypeField(rawType);
     if (fromField != null) return fromField;
     SourceKind fromGroup = fromHint(source.rawString("bookSourceGroup"));
     if (fromGroup != null) return fromGroup;
     SourceKind fromName = fromHint(source.getName());
     if (fromName != null) return fromName;
     return NOVEL;
+  }
+
+  /** legado 的 bookSourceType = 2 表示「图片」（漫画/视频/图集共用）。 */
+  private static final int TYPE_IMAGE = 2;
+
+  /**
+   * 该线索是否指向「明确的媒体类型」。
+   *
+   * 只认视频/音频/文件这类具体形态；「小说」是泛称，不足以推翻 type=2 的图片判定。
+   */
+  private static boolean isConcreteMedia(SourceKind k) {
+    return k == VIDEO || k == AUDIO || k == FILE;
+  }
+
+  /** 把 bookSourceType 解析成整数；无法解析返回 -1。 */
+  private static int typeIntOf(Object raw) {
+    if (raw == null) return -1;
+    if (raw instanceof Number) return ((Number) raw).intValue();
+    String s = String.valueOf(raw).trim();
+    if (s.isEmpty()) return -1;
+    try { return Integer.parseInt(s); } catch (NumberFormatException ignored) { return -1; }
   }
 
   static SourceKind fromTypeField(Object raw) {

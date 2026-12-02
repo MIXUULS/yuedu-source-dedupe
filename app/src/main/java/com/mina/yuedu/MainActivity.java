@@ -68,6 +68,8 @@ public class MainActivity extends AppCompatActivity {
   private MaterialButtonToggleGroup modeGroup;
   private Slider sliderConcurrency;
   private MaterialButton btnParse, btnStop, btnCheck, btnImport, btnSave;
+  /** 主界面的「检测重定向同站」入口（Issue #1 用户反馈：原来在二级菜单不好找）。 */
+  private MaterialButton btnRedirectCheck;
 
   // 这几个容器在配置变更（深色模式切换）时要整体保留，因此不能是 final：
   // onCreate 里若拿到保留的 SessionState 就直接接管它的实例，避免重新导入。
@@ -647,6 +649,7 @@ public class MainActivity extends AppCompatActivity {
     modeGroup = root.findViewById(R.id.modeGroup);
     sliderConcurrency = root.findViewById(R.id.sliderConcurrency);
     btnParse = root.findViewById(R.id.btnParse);
+    btnRedirectCheck = root.findViewById(R.id.btnRedirectCheck);
     btnStop = root.findViewById(R.id.btnStop);
     btnCheck = root.findViewById(R.id.btnCheck);
     btnImport = root.findViewById(R.id.btnImport);
@@ -693,6 +696,9 @@ public class MainActivity extends AppCompatActivity {
       if (result != null) recompute(partial);
     });
     btnParse.setOnClickListener(v -> startParse());
+    if (btnRedirectCheck != null) {
+      btnRedirectCheck.setOnClickListener(v -> checkRedirectDuplicates());
+    }
     btnStop.setOnClickListener(v -> stopCurrentTask());
     btnCheck.setOnClickListener(v -> showCheckDialog());
     btnImport.setOnClickListener(v -> importReader());
@@ -925,6 +931,7 @@ public class MainActivity extends AppCompatActivity {
 
   private void setTaskRunning(boolean running) {
     btnParse.setEnabled(!running);
+    if (btnRedirectCheck != null) btnRedirectCheck.setEnabled(!running);
     btnCheck.setEnabled(!running);
     btnImport.setEnabled(!running && result != null && !result.getRetained().isEmpty());
     btnSave.setEnabled(!running && result != null && !result.getRetained().isEmpty());
@@ -2253,7 +2260,6 @@ public class MainActivity extends AppCompatActivity {
     pm.getMenu().add(0, 6, 7, "导出优质源（评分≥70）");
     pm.getMenu().add(0, 7, 8, "同域优化建议");
     pm.getMenu().add(0, 8, 9, "智能优选导出（评分≥70，每域最多2个）");
-    pm.getMenu().add(0, 11, 10, "检测重定向同站（需联网）");
     pm.setOnMenuItemClickListener(item -> {
       int id = item.getItemId();
       if (id == 1) exportByCategory("可用");
@@ -2266,7 +2272,6 @@ public class MainActivity extends AppCompatActivity {
       else if (id == 8) exportSmartQualitySources();
       else if (id == 9) exportDeadSiteSources();
       else if (id == 10) removeDeadSiteSources();
-      else if (id == 11) checkRedirectDuplicates();
       return true;
     });
     pm.show();
@@ -2332,16 +2337,50 @@ public class MainActivity extends AppCompatActivity {
     setTaskRunning(true);
     updateBackgroundTask("检测重定向：准备中…");
 
+    // 进度弹窗（Issue #1 用户反馈：原来只在后台任务栏显示，不够明显，
+    // 要求弹窗展示「已检测/总数」并提供取消按钮）
+    LinearLayout box = new LinearLayout(this);
+    box.setOrientation(LinearLayout.VERTICAL);
+    box.setPadding(dp(20), dp(12), dp(20), dp(4));
+    final TextView progressText = new TextView(this);
+    progressText.setText("正在准备…");
+    progressText.setTextSize(14);
+    box.addView(progressText);
+    final LinearProgressIndicator bar = new LinearProgressIndicator(this);
+    bar.setIndeterminate(true);
+    LinearLayout.LayoutParams barLp = new LinearLayout.LayoutParams(
+        LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+    barLp.topMargin = dp(12);
+    box.addView(bar, barLp);
+    final TextView hint = new TextView(this);
+    hint.setText("每条书源会发一次请求看最终落点，只读响应头不下载内容。");
+    hint.setTextSize(12);
+    hint.setPadding(0, dp(10), 0, 0);
+    box.addView(hint);
+
+    final AlertDialog progressDialog = new MaterialAlertDialogBuilder(this)
+        .setTitle("检测重定向同站")
+        .setView(box)
+        .setNegativeButton("取消检测", (d, w) -> probe.cancel())
+        .setCancelable(false)
+        .create();
+    progressDialog.show();
+
     new Thread(() -> {
       Map<String, String> resolved = probe.probeAll(list, new RedirectProbe.Listener() {
         private long lastUi = 0;
         @Override public void onProgress(int done, int total) {
           long now = System.currentTimeMillis();
-          if (now - lastUi < 400) return;   // 限流，避免刷屏
+          if (now - lastUi < 300) return;   // 限流，避免刷屏
           lastUi = now;
           runOnUiThread(() -> {
-            if (!state.isDestroyed()) {
-              updateBackgroundTask("检测重定向：" + done + "/" + total);
+            if (state.isDestroyed()) return;
+            updateBackgroundTask("检测重定向：" + done + "/" + total);
+            if (progressDialog.isShowing()) {
+              progressText.setText("已检测 " + done + " / " + total + " 个站点");
+              bar.setIndeterminate(false);
+              bar.setMax(Math.max(1, total));
+              bar.setProgressCompat(done, true);
             }
           });
         }
@@ -2353,6 +2392,7 @@ public class MainActivity extends AppCompatActivity {
       List<RedirectCluster.Group> groups = RedirectProbe.probeAndCluster(list, resolved);
       runOnUiThread(() -> {
         if (state.isDestroyed() || isFinishing()) return;
+        if (progressDialog.isShowing()) progressDialog.dismiss();
         redirectProbe = null;
         setTaskRunning(false);
         updateBackgroundTask("");
@@ -2844,12 +2884,7 @@ public class MainActivity extends AppCompatActivity {
       showQrFor(records); dialog.dismiss();
     }));
     root.addView(sheetButton("📥 从剪贴板导入书源", v -> { pasteImport(); dialog.dismiss(); }));
-    // 重定向检测放在这里而不是导出菜单：它只需要"去重结果"，不需要"校验结果"，
-    // 放在导出菜单里会导致用户没跑校验就完全找不到这个功能。
-    root.addView(sheetButton("🔀 检测重定向同站（需联网）", v -> {
-      dialog.dismiss();
-      checkRedirectDuplicates();
-    }));
+
     return root;
   }
 

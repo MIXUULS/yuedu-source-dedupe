@@ -200,6 +200,15 @@
                     android:layout_marginTop="8dp"
                     android:text="@string/parse_network" />
 
+                <!-- 重定向同站检测：原来藏在「分享/导入」二级菜单里，用户反馈不好找 -->
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnRedirectCheck"
+                    style="@style/Widget.Material3.Button.OutlinedButton"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="4dp"
+                    android:text="检测重定向同站（需联网）" />
+
                 <com.google.android.material.button.MaterialButton
                     android:id="@+id/btnShare"
                     style="@style/Widget.Material3.Button.TextButton"

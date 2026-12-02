@@ -37,9 +37,11 @@ public final class DedupeEngine {
       // 这一步只做"补救"，不判死——恢复不出来才老实报 URL 缺失。
       String u = UrlRecovery.recover(adapted);
       if(u==null){
+        // 区分三种情况，别把「有值但不合法」报成「空」——用户看不出区别会困惑
         String rawUrl = adapted.getUrl();
         if(rawUrl==null) invalid.add(new InvalidSource(InvalidSource.Kind.MISSING_URL, adapted.getName()));
-        else invalid.add(new InvalidSource(InvalidSource.Kind.EMPTY_URL, adapted.getName()));
+        else if(rawUrl.trim().isEmpty()) invalid.add(new InvalidSource(InvalidSource.Kind.EMPTY_URL, adapted.getName()));
+        else invalid.add(new InvalidSource(InvalidSource.Kind.INVALID_URL, rawUrl.trim()));
         continue;
       }
       // 空壳书源判无效（Issue #1 二.1/2.2）：搜索与发现链路都无效的源
@@ -85,10 +87,13 @@ public final class DedupeEngine {
       SourceRecord adapted = V2FieldAdapter.adapt(s);
       String recovered = UrlRecovery.recover(adapted);
       if (recovered == null) {
-        if (adapted.getUrl() == null) {
+        String rawUrl = adapted.getUrl();
+        if (rawUrl == null) {
           invalid.add(new InvalidSource(InvalidSource.Kind.MISSING_URL, adapted.getName()));
-        } else {
+        } else if (rawUrl.trim().isEmpty()) {
           invalid.add(new InvalidSource(InvalidSource.Kind.EMPTY_URL, adapted.getName()));
+        } else {
+          invalid.add(new InvalidSource(InvalidSource.Kind.INVALID_URL, rawUrl.trim()));
         }
         continue;
       }

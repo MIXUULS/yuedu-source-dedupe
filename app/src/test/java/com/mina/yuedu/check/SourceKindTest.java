@@ -60,4 +60,36 @@ public class SourceKindTest {
     if (group != null) raw.put("bookSourceGroup", group);
     return new SourceRecord(0, name, "https://example.com", raw);
   }
+
+  // ---------- Issue #1：type=2 是「图片」不是「漫画」 ----------
+
+  /**
+   * bookSourceType=2 表示图片，视频/图集也会标 2。
+   * 分组名明确写「视频」时应判为视频，而不是漫画。
+   */
+  @Test public void imageTypeWithVideoHintIsVideo() {
+    assertEquals("type=2 + 视频分组应判视频",
+        SourceKind.VIDEO, SourceKind.of(src("某站", 2, "视频源")));
+  }
+
+  /** 书源名里写影视的，同样按视频处理。 */
+  @Test public void imageTypeWithVideoNameIsVideo() {
+    assertEquals(SourceKind.VIDEO, SourceKind.of(src("某某影视", 2, null)));
+  }
+
+  /** 音频线索优先于图片。 */
+  @Test public void imageTypeWithAudioHintIsAudio() {
+    assertEquals(SourceKind.AUDIO, SourceKind.of(src("某站", 2, "有声书")));
+  }
+
+  /** 没有明确媒体线索时，图片仍按漫画（保持原有默认）。 */
+  @Test public void imageTypeWithoutHintStaysComic() {
+    assertEquals(SourceKind.COMIC, SourceKind.of(src("某图集站", 2, null)));
+  }
+
+  /** 「小说」是泛称，不足以推翻 type=2 的图片判定。 */
+  @Test public void novelHintDoesNotOverrideImageType() {
+    assertEquals("分组写小说但类型是图片，仍应按图片处理",
+        SourceKind.COMIC, SourceKind.of(src("小说站", 2, "小说")));
+  }
 }
