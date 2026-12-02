@@ -81,7 +81,21 @@ bbqsk.info  ← bbqsk.net / dingdiansk.com / ddsk.la / ddsk.org / ddsge.com
 txtshuku.info  ← liudatxt.net / txtshuku.org / liudatxt.la / liudatxt.com
 ```
 
-普通去重完全看不出这类冗余。检测后支持一键合并。
+普通去重完全看不出这类冗余。检测后支持一键合并，也可以把所有书源的旧域名
+批量改写成新域名——因为 **63.4% 的书源在规则字段里也硬编码了自身域名**，
+只改 `bookSourceUrl` 不起作用。
+
+### 🧬 内容相似检测
+
+有些站换了个毫无关系的域名重建，没有重定向，域名去重查不出来。
+这个功能抓各站首页正文，比「长中文句子」的重合度：
+
+```
+纵横 vs 17K   →  重合率 0.7%   （不同站）
+```
+
+> 靠 JavaScript 渲染的站点取不到文字，会被自动跳过——不执行 JS 就看不到真实内容，
+> 这是硬限制，不是 bug。
 
 ### 💾 关掉应用不丢数据
 
@@ -210,9 +224,30 @@ releaseKeyAlias=yuedu
 
 ## 致谢
 
+**[@xixiaoguo](https://github.com/xixiaoguo)** —— 这个项目的很多改进来自他的反馈。
+Issue #1 里逐条指出问题、提供真实样本，还分享了自己写的四个脚本。
+其中两个的思路已经做进本工具：
+
+| 来源 | 落地成果 |
+|---|---|
+| `书源重定向修复.sh` | 域名批量改写——递归替换规则字段里的旧域名 |
+| `htmlPython.sh` | 内容相似检测——长中文句子集合的重合度比对 |
+
+尤其是后者用「≥5 连续汉字」而不是全文相似度，避开了「首页 / 登录 / 分类」
+这类通用词的干扰；用「交集 / 较小集合」而不是 Jaccard，能抓住小站是大站子集的情况。
+这两个设计选择很关键，移植时原样保留了。
+
+用户另有 `自动化书源分组.sh`（分组规则库）与 `自动改写发现格式2.0.sh`
+（exploreUrl 格式迁移）两个脚本，暂未采纳——前者涉及主观分组偏好，
+后者只适用于老版本格式迁移。
+
+---
+
+**其他**
+
 - [Mina-kk/yuedu-source-dedupe](https://github.com/Mina-kk/yuedu-source-dedupe) —— 原项目
 - [gedoor/legado](https://github.com/gedoor/legado) —— 「阅读」App
-- 所有在 Issue 里提反馈的用户
+- 所有在 Issue 里提过反馈的人
 
 ---
 
