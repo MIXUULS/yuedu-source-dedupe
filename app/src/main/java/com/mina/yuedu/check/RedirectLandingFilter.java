@@ -29,10 +29,33 @@ import java.util.regex.Pattern;
  */
 final class RedirectLandingFilter {
 
-  /** 已知域名停放/交易商。命中即视为无效落点。 */
+  /**
+   * 已知域名停放/交易商及其常见落点、DNS 服务域名。
+   *
+   * 这里不把 GoDaddy、Namecheap 这类注册商根域名加入黑名单：
+   * 我们要拦的是它们实际提供停放页的独立服务域名，避免把正常跳转到注册商帮助页
+   * 的书源误判成停放页。列表同时保留少量历史服务域名，因为旧书源仍可能重定向到
+   * 这些地址，且它们出现在公开的停放服务名服务器研究样本中。
+   */
   private static final String[] PARKING_DOMAINS = {
-      "sedo.com", "hugedomains.com", "dan.com", "afternic.com", "bodis.com",
-      "parkingcrew.net", "above.com", "domainmarket.com"
+      "sedo.com", "sedoparking.com",
+      "hugedomains.com",
+      "dan.com", "afternic.com",
+      "bodis.com",
+      "parkingcrew.net",
+      "above.com", "abovedomains.com",
+      "domainmarket.com", "domain-is-4-sale-at-domainmarket.com",
+      "cashparking.com",
+      "dsredirection.com", "dsredirect.com", "dsredirects.com",
+      "fabulous.com",
+      "internettraffic.com", "domainnamesales.com",
+      "ztomy.com", "fastpark.net", "rookdns.com",
+      "voodoo.com", "domainapps.com", "trafficz.com", "pql.net",
+      "putoppose.net", "parked.com",
+      "name-services.com", "smartname.com", "namefind.com",
+      "domain.io", "park.do", "parktons.com",
+      "domainprofi.de", "domainist.com", "sonexo.com", "sonexo.eu",
+      "undeveloped.com", "domainhasexpired.com"
   };
 
   /** 注释与脚本/样式：这些内容用户看不到，不参与判断。 */
@@ -53,9 +76,23 @@ final class RedirectLandingFilter {
   /** 任意空白（含不可见字符）统一成一个空格。必须在实体替换之后跑。 */
   private static final Pattern WHITESPACE = Pattern.compile("[\\s\\u00a0\\u3000]+");
 
-  /** 英文停放文案。只在标题里判定，避免正文误命中。 */
+  /**
+   * 英文停放文案。只在标题里判定，避免正文误命中。
+   *
+   * 实际停放页的写法并不统一：既有 "This domain is parked"，
+   * 也有 "Domain for sale"、"This domain has expired" 和 "This website is for sale"。
+   * 把这些变体集中在标题规则里，能覆盖真实落地页，同时不把书源正文里的普通句子
+   * 当成停放页。
+   */
   private static final Pattern SALE_NOTICE = Pattern.compile(
-      "\\b(?:domain is (?:for sale|available for purchase)|buy this (?:domain|website))\\b");
+      "\\b(?:"
+          + "(?:this\\s+)?domain(?:\\s+name)?\\s+"
+          + "(?:is\\s+)?(?:for sale|parked|available for purchase|has expired|expired)"
+          + "|(?:this\\s+)?website\\s+(?:is\\s+)?for sale"
+          + "|buy this (?:domain|website)"
+          + "|domain\\s+may\\s+be\\s+for sale(?:\\s+by\\s+its\\s+owner)?"
+          + "|domain\\s+for sale"
+          + ")\\b");
 
   private RedirectLandingFilter() {}
 
@@ -112,6 +149,9 @@ final class RedirectLandingFilter {
   /** 停放/拦截页的中文固定文案。 */
   private static boolean hasChineseNotice(String text) {
     return text.contains("此域名可出售") || text.contains("此域名出售")
+        || text.contains("此域名正在出售") || text.contains("该域名正在出售")
+        || text.contains("本域名正在出售") || text.contains("域名正在出售")
+        || text.contains("该域名出售")
         || text.contains("域名可出售") || text.contains("域名出售")
         || text.contains("域名已过期") || text.contains("域名已到期")
         || text.contains("该网站已被拦截") || text.contains("该网址已被拦截")

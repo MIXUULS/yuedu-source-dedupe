@@ -1,0 +1,209 @@
+package com.mina.yuedu;
+
+import android.app.Dialog;
+import android.content.Context;
+import android.view.View;
+import android.view.ViewGroup;
+import android.widget.PopupMenu;
+import android.widget.TextView;
+
+import androidx.test.core.app.ApplicationProvider;
+
+import com.mina.yuedu.check.SourceKind;
+import com.mina.yuedu.model.DedupeResult;
+import com.mina.yuedu.model.SourceRecord;
+
+import org.junit.After;
+import org.junit.Before;
+import org.junit.Test;
+import org.junit.runner.RunWith;
+import org.robolectric.Robolectric;
+import org.robolectric.RobolectricTestRunner;
+import org.robolectric.shadows.ShadowDialog;
+import org.robolectric.shadows.ShadowLooper;
+import org.robolectric.shadows.ShadowPopupMenu;
+import org.robolectric.annotation.Config;
+
+import java.io.File;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertTrue;
+
+/**
+ * 主界面最近 UI 改动的 Robolectric 回归测试。
+ *
+ * 这些测试只观察真实 Activity 的视图、对话框和 PopupMenu，不启动网络请求。
+ */
+@RunWith(RobolectricTestRunner.class)
+@Config(sdk = 34)
+public class MainActivityUiRegressionTest {
+
+  private MainActivity activity;
+
+  @Before
+  public void setUp() {
+    Context context = ApplicationProvider.getApplicationContext();
+    context.getSharedPreferences("main", Context.MODE_PRIVATE).edit().clear().commit();
+    context.getSharedPreferences("check", Context.MODE_PRIVATE).edit().clear().commit();
+    new File(context.getFilesDir(), "session.gz").delete();
+    activity = Robolectric.buildActivity(MainActivity.class).setup().get();
+    ShadowDialog.getShownDialogs().clear();
+  }
+
+  @After
+  public void tearDown() {
+    if (activity != null && !activity.isFinishing()) {
+      activity.finish();
+    }
+  }
+
+  @Test
+  public void settingsHeader_togglesSettingsBoxAndChevron() {
+    View settingsBox = activity.findViewById(R.id.boxSettings);
+    View settingsHeader = activity.findViewById(R.id.rowSettingsHeader);
+    TextView chevron = activity.findViewById(R.id.tvSettingsChevron);
+
+    assertEquals(View.GONE, settingsBox.getVisibility());
+    assertEquals("▾", chevron.getText().toString());
+
+    settingsHeader.performClick();
+    assertEquals(View.VISIBLE, settingsBox.getVisibility());
+    assertEquals("▴", chevron.getText().toString());
+
+    settingsHeader.performClick();
+    assertEquals(View.GONE, settingsBox.getVisibility());
+    assertEquals("▾", chevron.getText().toString());
+  }
+
+  @Test
+  public void settingsSummary_containsModeAndConcurrency() {
+    TextView summary = activity.findViewById(R.id.tvSettingsSummary);
+    String text = summary.getText() == null ? "" : summary.getText().toString();
+
+    assertTrue("设置摘要不应为空", !text.trim().isEmpty());
+    assertTrue("设置摘要应包含模式名：标准，实际为 " + text, text.contains("标准"));
+    assertTrue("设置摘要应包含并发，实际为 " + text, text.contains("并发"));
+  }
+
+  @Test
+  public void moreChecksButton_showsBothCheckOptions() {
+    activity.findViewById(R.id.btnMoreChecks).performClick();
+    ShadowLooper.idleMainLooper();
+
+    Dialog dialog = latestDialog();
+    assertNotNull("点击更多检测后应出现对话框", dialog);
+    String text = collectText(dialog.getWindow() == null ? null : dialog.getWindow().getDecorView());
+    assertTrue("菜单中应有重定向同站，实际为：" + text, text.contains("重定向同站"));
+    assertTrue("菜单中应有内容相似，实际为：" + text, text.contains("内容相似"));
+  }
+
+  @Test
+  public void kindExportResult_showsCollapsedHeaderAndExpands() throws Exception {
+    View kindExport = activity.findViewById(R.id.boxKindExport);
+    View kindSwitches = activity.findViewById(R.id.boxKindSwitches);
+    View kindHeader = activity.findViewById(R.id.rowKindExportHeader);
+    TextView summary = activity.findViewById(R.id.tvKindExportSummary);
+
+    assertEquals(View.GONE, kindExport.getVisibility());
+    assertEquals(View.GONE, kindSwitches.getVisibility());
+
+    List<SourceRecord> retained = new ArrayList<>();
+    retained.add(source(0, "小说源", "https://novel.example"));
+    retained.add(source(1, "漫画源", "https://comic.example", 2));
+    setObjectField("result", new DedupeResult(
+        retained.size(), retained, Collections.emptyList(), Collections.emptyList()));
+    invokePrivate("renderKindExportSwitches");
+
+    assertEquals(View.VISIBLE, kindExport.getVisibility());
+    assertEquals(View.GONE, kindSwitches.getVisibility());
+    assertTrue("导出范围摘要不应为空",
+        summary.getText() != null && !summary.getText().toString().trim().isEmpty());
+
+    kindHeader.performClick();
+    assertEquals(View.VISIBLE, kindSwitches.getVisibility());
+  }
+
+  @Test
+  public void exportMenu_containsThreeSubmenus() throws Exception {
+    invokePrivate("showExportMenu");
+
+    PopupMenu popup = ShadowPopupMenu.getLatestPopupMenu();
+    assertNotNull("showExportMenu 应创建 PopupMenu", popup);
+    android.view.Menu menu = popup.getMenu();
+
+    int submenuCount = 0;
+    boolean hasExport = false;
+    boolean hasClean = false;
+    boolean hasAnalyze = false;
+    for (int i = 0; i < menu.size(); i++) {
+      android.view.MenuItem item = menu.getItem(i);
+      if (!item.hasSubMenu()) continue;
+      submenuCount++;
+      String title = item.getTitle() == null ? "" : item.getTitle().toString();
+      hasExport |= "导出书源".equals(title);
+      hasClean |= "清理".equals(title);
+      hasAnalyze |= "分析".equals(title);
+    }
+
+    assertEquals("导出菜单应有 3 个子菜单", 3, submenuCount);
+    assertTrue("应有导出书源子菜单", hasExport);
+    assertTrue("应有清理子菜单", hasClean);
+    assertTrue("应有分析子菜单", hasAnalyze);
+  }
+
+  private Dialog latestDialog() {
+    List<Dialog> dialogs = ShadowDialog.getShownDialogs();
+    if (dialogs == null || dialogs.isEmpty()) return null;
+    return dialogs.get(dialogs.size() - 1);
+  }
+
+  private static String collectText(View root) {
+    if (root == null) return "";
+    StringBuilder out = new StringBuilder();
+    if (root instanceof TextView) {
+      CharSequence text = ((TextView) root).getText();
+      if (text != null) out.append(text).append('\n');
+    }
+    if (root instanceof ViewGroup) {
+      ViewGroup group = (ViewGroup) root;
+      for (int i = 0; i < group.getChildCount(); i++) {
+        out.append(collectText(group.getChildAt(i)));
+      }
+    }
+    return out.toString();
+  }
+
+  private static SourceRecord source(int order, String name, String url) {
+    return source(order, name, url, null);
+  }
+
+  private static SourceRecord source(int order, String name, String url, Integer type) {
+    Map<String, Object> raw = new LinkedHashMap<>();
+    raw.put("bookSourceName", name);
+    raw.put("bookSourceUrl", url);
+    raw.put("searchUrl", url + "/s?q={{key}}");
+    Map<String, Object> ruleSearch = new LinkedHashMap<>();
+    ruleSearch.put("bookList", "body");
+    raw.put("ruleSearch", ruleSearch);
+    if (type != null) raw.put("bookSourceType", type);
+    return new SourceRecord(order, name, url, raw);
+  }
+
+  private void invokePrivate(String name) throws Exception {
+    java.lang.reflect.Method method = MainActivity.class.getDeclaredMethod(name);
+    method.setAccessible(true);
+    method.invoke(activity);
+  }
+
+  private void setObjectField(String name, Object value) throws Exception {
+    java.lang.reflect.Field field = MainActivity.class.getDeclaredField(name);
+    field.setAccessible(true);
+    field.set(activity, value);
+  }
+}
