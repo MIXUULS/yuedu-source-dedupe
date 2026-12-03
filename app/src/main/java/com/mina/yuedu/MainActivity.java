@@ -3323,11 +3323,11 @@ public class MainActivity extends AppCompatActivity {
     }
     root.addView(sheetButton("📄 复制分享文本（包含校验备注）", v -> {
       if (records.isEmpty()) { toast("暂无书源可分享，请先解析或导入"); return; }
-      shareToClipboard(records); dialog.dismiss();
+      shareToClipboardWithSecretCheck(records, false, dialog);
     }));
     root.addView(sheetButton("💾 保存为 JSON 文件", v -> {
       if (records.isEmpty()) { toast("暂无书源可分享，请先解析或导入"); return; }
-      saveShareFile(records); dialog.dismiss();
+      saveShareFileWithSecretCheck(records, dialog);
     }));
     root.addView(sheetButton("🔗 生成自用分享链接", v -> {
       if (records.isEmpty()) { toast("暂无书源可分享，请先解析或导入"); return; }
@@ -3340,6 +3340,84 @@ public class MainActivity extends AppCompatActivity {
     root.addView(sheetButton("📥 从剪贴板导入书源", v -> { pasteImport(); dialog.dismiss(); }));
 
     return root;
+  }
+
+  // ═══════════════ 分享前敏感字段检查 ═══════════════
+
+  /**
+   * 分享文本前先扫一遍凭据，有命中就弹选择框。
+   *
+   * 为什么不直接自动脱敏：Cookie / Authorization 有时是书源能用起来的必要条件，
+   * 静默抹掉会让对方拿到不能用的源。所以默认给出「原样 / 脱敏」两个选择，
+   * 由用户决定，并且在弹窗里说清楚影响。
+   */
+  private void shareToClipboardWithSecretCheck(final List<SourceRecord> records,
+                                              final boolean alreadyDecided,
+                                              final BottomSheetDialog sheet) {
+    SensitiveScanner.Summary summary = SensitiveScanner.scanAll(records);
+    if (summary.isEmpty() || alreadyDecided) {
+      shareToClipboard(records);
+      if (sheet != null) sheet.dismiss();
+      return;
+    }
+    new MaterialAlertDialogBuilder(this)
+        .setTitle("检测到 " + summary.affectedSources + " 条书源含凭据")
+        .setMessage(buildSecretWarning(summary))
+        .setNegativeButton("取消", null)
+        .setNeutralButton("脱敏后分享", (d, w) -> shareSanitized(records, sheet))
+        .setPositiveButton("原样分享", (d, w) -> shareToClipboardWithSecretCheck(records, true, sheet))
+        .show();
+  }
+
+  /** 脱敏后复制到剪贴板。 */
+  private void shareSanitized(List<SourceRecord> records, BottomSheetDialog sheet) {
+    shareToClipboard(sanitizeAll(records));
+    if (sheet != null) sheet.dismiss();
+  }
+
+  /** 保存 JSON 前同样检查。 */
+  private void saveShareFileWithSecretCheck(final List<SourceRecord> records,
+                                            final BottomSheetDialog sheet) {
+    SensitiveScanner.Summary summary = SensitiveScanner.scanAll(records);
+    if (summary.isEmpty()) { saveShareFile(records); if (sheet != null) sheet.dismiss(); return; }
+    new MaterialAlertDialogBuilder(this)
+        .setTitle("检测到 " + summary.affectedSources + " 条书源含凭据")
+        .setMessage(buildSecretWarning(summary))
+        .setNegativeButton("取消", null)
+        .setNeutralButton("脱敏后保存", (d, w) -> {
+          saveShareFile(sanitizeAll(records));
+          if (sheet != null) sheet.dismiss();
+        })
+        .setPositiveButton("原样保存", (d, w) -> {
+          saveShareFile(records);
+          if (sheet != null) sheet.dismiss();
+        })
+        .show();
+  }
+
+  /** 弹窗正文：说明命中在哪、脱敏会做什么、有什么风险。 */
+  private String buildSecretWarning(SensitiveScanner.Summary s) {
+    StringBuilder sb = new StringBuilder();
+    sb.append("共 ").append(s.totalHits).append(" 处疑似凭据（Cookie / Token / 密码等）。\n\n");
+    if (!s.samples.isEmpty()) {
+      sb.append("例如：\n");
+      for (String x : s.samples) sb.append("  · ").append(x).append("\n");
+      sb.append("\n");
+    }
+    sb.append("「脱敏后分享」会把凭据替换成 ").append(SensitiveScanner.MASK)
+        .append("，其他人拿到可能用不了需要登录的源。\n\n")
+        .append("「原样分享」会带上原始凭据，请确认只发给你信任的人。");
+    return sb.toString();
+  }
+
+  /** 批量生成脱敏副本（不修改原书源）。 */
+  private List<SourceRecord> sanitizeAll(List<SourceRecord> records) {
+    List<SourceRecord> out = new ArrayList<>(records.size());
+    for (SourceRecord s : records) {
+      out.add(new SourceRecord(s.getOrder(), s.getName(), s.getUrl(),
+          SensitiveScanner.sanitize(s)));
+    }
+    return out;
   }
 
   /**
