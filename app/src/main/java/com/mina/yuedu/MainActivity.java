@@ -1,6 +1,7 @@
 package com.mina.yuedu;
 
 import android.app.Activity;
+import android.app.Dialog;
 import android.content.*;
 import android.database.Cursor;
 import android.graphics.Color;
@@ -68,10 +69,12 @@ public class MainActivity extends AppCompatActivity {
   private MaterialButtonToggleGroup modeGroup;
   private Slider sliderConcurrency;
   private MaterialButton btnParse, btnStop, btnCheck, btnImport, btnSave;
-  /** 主界面的「检测重定向同站」入口（Issue #1 用户反馈：原来在二级菜单不好找）。 */
-  private MaterialButton btnRedirectCheck;
-  /** 主界面的「检测内容相似书源」入口。 */
-  private MaterialButton btnContentSimilarity;
+  /** 「更多检测」入口：把重定向检测与内容相似检测收进一个二级菜单。 */
+  private MaterialButton btnMoreChecks;
+  /** 去重设置区的折叠容器与摘要文本。 */
+  private LinearLayout boxSettings;
+  private TextView tvSettingsSummary;
+  private TextView tvSettingsChevron;
 
   // 这几个容器在配置变更（深色模式切换）时要整体保留，因此不能是 final：
   // onCreate 里若拿到保留的 SessionState 就直接接管它的实例，避免重新导入。
@@ -283,6 +286,8 @@ public class MainActivity extends AppCompatActivity {
     });
 
     updateModeDesc();
+
+    refreshSettingsSummary();
     // 配置变更后把旧实例的界面状态补回来（数据已在上面接管，这里只刷新展示）
     if (kept != null) restoreSessionUi();
     // 首次创建时处理外部传入的 URL（legado:// 或 ACTION_VIEW/SEND 带的地址）
@@ -651,8 +656,10 @@ public class MainActivity extends AppCompatActivity {
     modeGroup = root.findViewById(R.id.modeGroup);
     sliderConcurrency = root.findViewById(R.id.sliderConcurrency);
     btnParse = root.findViewById(R.id.btnParse);
-    btnRedirectCheck = root.findViewById(R.id.btnRedirectCheck);
-    btnContentSimilarity = root.findViewById(R.id.btnContentSimilarity);
+    btnMoreChecks = root.findViewById(R.id.btnMoreChecks);
+    boxSettings = root.findViewById(R.id.boxSettings);
+    tvSettingsSummary = root.findViewById(R.id.tvSettingsSummary);
+    tvSettingsChevron = root.findViewById(R.id.tvSettingsChevron);
     btnStop = root.findViewById(R.id.btnStop);
     btnCheck = root.findViewById(R.id.btnCheck);
     btnImport = root.findViewById(R.id.btnImport);
@@ -684,27 +691,25 @@ public class MainActivity extends AppCompatActivity {
       else mode = DedupeMode.AGGRESSIVE;
       operationMode.select(mode);
       updateModeDesc();
+      refreshSettingsSummary();
       savePrefs();
       if (result != null) recompute(partial);
     });
-    sliderConcurrency.addOnChangeListener((s, value, fromUser) -> concurrency = Math.round(value));
-    switchCleanNames.setOnCheckedChangeListener((b, on) -> { cleanNames = on; savePrefs(); if (result != null) recompute(partial); });
+    sliderConcurrency.addOnChangeListener((s, value, fromUser) -> { concurrency = Math.round(value); refreshSettingsSummary(); });
+    switchCleanNames.setOnCheckedChangeListener((b, on) -> { cleanNames = on; savePrefs(); refreshSettingsSummary(); if (result != null) recompute(partial); });
     switchOnlyUsable.setOnCheckedChangeListener((b, on) -> { onlyUsable = on; savePrefs(); refreshExportPreview(); });
     switchCleanLogin.setOnCheckedChangeListener((b, on) -> {
-      checkSettings.cleanLogin = on; saveCheckSettings();
+      checkSettings.cleanLogin = on; saveCheckSettings(); refreshSettingsSummary();
       if (result != null) recompute(partial);
     });
     switchDeleteCaptcha.setOnCheckedChangeListener((b, on) -> {
-      checkSettings.deleteCaptcha = on; saveCheckSettings();
+      checkSettings.deleteCaptcha = on; saveCheckSettings(); refreshSettingsSummary();
       if (result != null) recompute(partial);
     });
     btnParse.setOnClickListener(v -> startParse());
-    if (btnRedirectCheck != null) {
-      btnRedirectCheck.setOnClickListener(v -> checkRedirectDuplicates());
-    }
-    if (btnContentSimilarity != null) {
-      btnContentSimilarity.setOnClickListener(v -> checkContentSimilarity());
-    }
+    if (btnMoreChecks != null) btnMoreChecks.setOnClickListener(v -> showMoreChecksMenu());
+    View settingsHeader = root.findViewById(R.id.rowSettingsHeader);
+    if (settingsHeader != null) settingsHeader.setOnClickListener(v -> toggleSettings());
     btnStop.setOnClickListener(v -> stopCurrentTask());
     btnCheck.setOnClickListener(v -> showCheckDialog());
     btnImport.setOnClickListener(v -> importReader());
@@ -726,6 +731,69 @@ public class MainActivity extends AppCompatActivity {
     return UrlInputParser.parse(cs == null ? null : cs.toString());
   }
 
+  // ═══════════════ 去重设置区折叠 ═══════════════
+
+  /**
+   * 展开/收起去重设置区。
+   *
+   * 默认收起：模式、并发、三个过滤开关都是「设一次就不动」的配置，
+   * 平铺占 7 行会把主流程（解析）挤到第二屏。
+   */
+  private void toggleSettings() {
+    if (boxSettings == null) return;
+    boolean expand = boxSettings.getVisibility() != View.VISIBLE;
+    boxSettings.setVisibility(expand ? View.VISIBLE : View.GONE);
+    if (tvSettingsChevron != null) tvSettingsChevron.setText(expand ? "▴" : "▾");
+  }
+
+  /** 把当前配置压成一行摘要，收起时也能一眼看到关键状态。 */
+  private void refreshSettingsSummary() {
+    if (tvSettingsSummary == null) return;
+    StringBuilder sb = new StringBuilder(mode.label());
+    sb.append(" · 并发 ").append(concurrency);
+    int filters = 0;
+    if (cleanNames) filters++;
+    if (checkSettings.cleanLogin) filters++;
+    if (checkSettings.deleteCaptcha) filters++;
+    if (filters > 0) sb.append(" · ").append(filters).append(" 个过滤");
+    tvSettingsSummary.setText(sb.toString());
+  }
+
+  /** 「更多检测」二级菜单：重定向同站 + 内容相似。 */
+  private void showMoreChecksMenu() {
+    if (state.isFetchRunning() || state.isCheckRunning()) {
+      toast("有任务在运行，请先停止");
+      return;
+    }
+    LinearLayout ll = new LinearLayout(this);
+    ll.setOrientation(LinearLayout.VERTICAL);
+    ll.setPadding(dp(8), dp(16), dp(8), dp(4));
+
+    TextView hint = new TextView(this);
+    hint.setText("两种检测都会联网逐条探测，结果只作建议，不会自动改书源。");
+    hint.setTextSize(12);
+    hint.setAlpha(0.7f);
+    hint.setPadding(dp(12), 0, dp(12), dp(8));
+    ll.addView(hint);
+
+    ll.addView(sheetButton("🔀 重定向同站（谁跳到了同一处）",
+        v -> { dismissDialog(ll); checkRedirectDuplicates(); }));
+    ll.addView(sheetButton("🧬 内容相似（换了域名但内容一样）",
+        v -> { dismissDialog(ll); checkContentSimilarity(); }));
+
+    new MaterialAlertDialogBuilder(this)
+        .setTitle("更多检测")
+        .setView(ll)
+        .setNegativeButton("关闭", null)
+        .show();
+  }
+
+  /** 关闭某个 View 所在的弹窗（用最外层 Dialog 的 dismiss）。 */
+  private void dismissDialog(View child) {
+    ViewParent p = child.getParent();
+    while (p != null && !(p instanceof Dialog)) p = p.getParent();
+    if (p instanceof Dialog) ((Dialog) p).dismiss();
+  }
   private void startParse() {
     // 解析会清空校验结果并重算去重：校验进行中直接放行会让两边的状态互相踩踏
     // （旧引擎结束时又把上一轮结果写回来，pendingCheckUrls / 健康数据也被旧批次污染）。
@@ -937,8 +1005,7 @@ public class MainActivity extends AppCompatActivity {
 
   private void setTaskRunning(boolean running) {
     btnParse.setEnabled(!running);
-    if (btnRedirectCheck != null) btnRedirectCheck.setEnabled(!running);
-    if (btnContentSimilarity != null) btnContentSimilarity.setEnabled(!running);
+    if (btnMoreChecks != null) btnMoreChecks.setEnabled(!running);
     btnCheck.setEnabled(!running);
     btnImport.setEnabled(!running && result != null && !result.getRetained().isEmpty());
     btnSave.setEnabled(!running && result != null && !result.getRetained().isEmpty());

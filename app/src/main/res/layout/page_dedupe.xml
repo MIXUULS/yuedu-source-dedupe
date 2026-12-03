@@ -15,6 +15,7 @@
         android:paddingEnd="16dp"
         android:paddingBottom="16dp">
 
+        <!-- ═══ 卡片 1：导入书源 ═══ -->
         <com.google.android.material.card.MaterialCardView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
@@ -42,16 +43,6 @@
                     android:textColor="@color/md_theme_success"
                     android:visibility="gone" />
 
-                <com.google.android.material.button.MaterialButton
-                    android:id="@+id/btnUrlHistory"
-                    style="@style/Widget.Material3.Button.TextButton"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_gravity="end"
-                    android:layout_marginTop="4dp"
-                    android:text="历史地址"
-                    android:visibility="gone" />
-
                 <com.google.android.material.textfield.TextInputLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
@@ -70,154 +61,231 @@
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginTop="12dp"
-                    android:gravity="center_vertical"
+                    android:layout_marginTop="4dp"
+                    android:gravity="end"
                     android:orientation="horizontal">
 
-                    <TextView
-                        android:layout_width="0dp"
+                    <com.google.android.material.button.MaterialButton
+                        android:id="@+id/btnUrlHistory"
+                        style="@style/Widget.Material3.Button.TextButton"
+                        android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:layout_weight="1"
-                        android:text="去重模式"
-                        android:textColor="@color/md_theme_on_surface"
-                        android:textSize="15sp"
-                        android:textStyle="bold" />
+                        android:minWidth="0dp"
+                        android:text="历史地址"
+                        android:visibility="gone" />
 
                     <com.google.android.material.button.MaterialButton
                         android:id="@+id/btnClear"
                         style="@style/Widget.Material3.Button.TextButton"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
+                        android:minWidth="0dp"
                         android:text="@string/clear_all" />
                 </LinearLayout>
+            </LinearLayout>
+        </com.google.android.material.card.MaterialCardView>
 
-                <com.google.android.material.button.MaterialButtonToggleGroup
-                    android:id="@+id/modeGroup"
+        <!-- ═══ 卡片 2：去重设置（默认折叠） ═══
+             折叠的理由：模式/并发/过滤开关都是「设一次就不动」的配置，
+             平铺要占 7 行，把主流程挤到第二屏。
+             折叠后用一行摘要说明当前配置，点一下展开。 -->
+        <com.google.android.material.card.MaterialCardView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            app:cardElevation="1dp"
+            app:cardUseCompatPadding="true">
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical">
+
+                <LinearLayout
+                    android:id="@+id/rowSettingsHeader"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginTop="4dp"
-                    app:checkedButton="@+id/modeStandard"
-                    app:selectionRequired="true"
-                    app:singleSelection="true">
+                    android:background="?attr/selectableItemBackground"
+                    android:clickable="true"
+                    android:focusable="true"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal"
+                    android:paddingStart="16dp"
+                    android:paddingTop="14dp"
+                    android:paddingEnd="16dp"
+                    android:paddingBottom="14dp">
 
-                    <com.google.android.material.button.MaterialButton
-                        android:id="@+id/modeStandard"
-                        style="@style/Widget.Material3.Button.OutlinedButton"
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="去重设置"
+                        android:textColor="@color/md_theme_on_surface"
+                        android:textSize="15sp"
+                        android:textStyle="bold" />
+
+                    <TextView
+                        android:id="@+id/tvSettingsSummary"
                         android:layout_width="0dp"
                         android:layout_height="wrap_content"
+                        android:layout_marginStart="12dp"
                         android:layout_weight="1"
-                        android:minWidth="0dp"
-                        android:padding="4dp"
-                        android:text="标准" />
+                        android:alpha="0.7"
+                        android:ellipsize="end"
+                        android:maxLines="1"
+                        android:textColor="@color/md_theme_on_surface"
+                        android:textSize="13sp" />
 
-                    <com.google.android.material.button.MaterialButton
-                        android:id="@+id/modeStrict"
-                        style="@style/Widget.Material3.Button.OutlinedButton"
-                        android:layout_width="0dp"
+                    <TextView
+                        android:id="@+id/tvSettingsChevron"
+                        android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:layout_weight="1"
-                        android:minWidth="0dp"
-                        android:padding="4dp"
-                        android:text="严格" />
+                        android:alpha="0.6"
+                        android:text="▾"
+                        android:textColor="@color/md_theme_on_surface"
+                        android:textSize="14sp" />
+                </LinearLayout>
 
-                    <com.google.android.material.button.MaterialButton
-                        android:id="@+id/modeAggressive"
-                        style="@style/Widget.Material3.Button.OutlinedButton"
-                        android:layout_width="0dp"
+                <LinearLayout
+                    android:id="@+id/boxSettings"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="vertical"
+                    android:paddingStart="16dp"
+                    android:paddingEnd="16dp"
+                    android:paddingBottom="16dp"
+                    android:visibility="gone">
+
+                    <com.google.android.material.button.MaterialButtonToggleGroup
+                        android:id="@+id/modeGroup"
+                        android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:layout_weight="1"
-                        android:minWidth="0dp"
-                        android:padding="4dp"
-                        android:text="激进" />
+                        app:checkedButton="@+id/modeStandard"
+                        app:selectionRequired="true"
+                        app:singleSelection="true">
 
-                    <com.google.android.material.button.MaterialButton
-                        android:id="@+id/modeName"
-                        style="@style/Widget.Material3.Button.OutlinedButton"
-                        android:layout_width="0dp"
+                        <com.google.android.material.button.MaterialButton
+                            android:id="@+id/modeStandard"
+                            style="@style/Widget.Material3.Button.OutlinedButton"
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_weight="1"
+                            android:minWidth="0dp"
+                            android:padding="4dp"
+                            android:text="标准" />
+
+                        <com.google.android.material.button.MaterialButton
+                            android:id="@+id/modeStrict"
+                            style="@style/Widget.Material3.Button.OutlinedButton"
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_weight="1"
+                            android:minWidth="0dp"
+                            android:padding="4dp"
+                            android:text="严格" />
+
+                        <com.google.android.material.button.MaterialButton
+                            android:id="@+id/modeAggressive"
+                            style="@style/Widget.Material3.Button.OutlinedButton"
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_weight="1"
+                            android:minWidth="0dp"
+                            android:padding="4dp"
+                            android:text="激进" />
+
+                        <com.google.android.material.button.MaterialButton
+                            android:id="@+id/modeName"
+                            style="@style/Widget.Material3.Button.OutlinedButton"
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_weight="1"
+                            android:minWidth="0dp"
+                            android:padding="4dp"
+                            android:text="名称" />
+                    </com.google.android.material.button.MaterialButtonToggleGroup>
+
+                    <TextView
+                        android:id="@+id/tvModeDesc"
+                        android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:layout_weight="1"
-                        android:minWidth="0dp"
-                        android:padding="4dp"
-                        android:text="名称" />
-                </com.google.android.material.button.MaterialButtonToggleGroup>
+                        android:layout_marginTop="8dp"
+                        android:layout_marginBottom="4dp"
+                        android:alpha="0.7"
+                        android:lineSpacingExtra="3dp"
+                        android:textColor="@color/md_theme_on_surface"
+                        android:textSize="13sp" />
 
-                <TextView
-                    android:id="@+id/tvModeDesc"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="8dp"
-                    android:layout_marginBottom="4dp"
-                    android:textColor="@color/md_theme_on_surface"
-                    android:textSize="13sp"
-                    android:alpha="0.7"
-                    android:lineSpacingExtra="3dp" />
+                    <TextView
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="12dp"
+                        android:text="并发请求"
+                        android:textColor="@color/md_theme_on_surface"
+                        android:textSize="15sp"
+                        android:textStyle="bold" />
 
-                <TextView
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="12dp"
-                    android:text="并发请求"
-                    android:textColor="@color/md_theme_on_surface"
-                    android:textSize="15sp"
-                    android:textStyle="bold" />
+                    <com.google.android.material.slider.Slider
+                        android:id="@+id/sliderConcurrency"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:stepSize="1"
+                        android:value="4"
+                        android:valueFrom="1"
+                        android:valueTo="5" />
 
-                <com.google.android.material.slider.Slider
-                    android:id="@+id/sliderConcurrency"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:valueFrom="1"
-                    android:valueTo="5"
-                    android:stepSize="1"
-                    android:value="4" />
+                    <com.google.android.material.materialswitch.MaterialSwitch
+                        android:id="@+id/switchCleanNames"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:text="清理名称中的装饰符号" />
 
-                <com.google.android.material.materialswitch.MaterialSwitch
-                    android:id="@+id/switchCleanNames"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:text="清理名称中的装饰符号" />
+                    <!--
+                      过滤开关放在主界面：这两个选项会直接减少去重后的书源数量，
+                      藏在「校验设置」里会让用户以为它们只影响校验，看不到书源已经少了。
+                      默认关闭——有没有 loginUrl / captchaUrl 不足以判定书源不可用。
+                    -->
+                    <com.google.android.material.materialswitch.MaterialSwitch
+                        android:id="@+id/switchCleanLogin"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:text="剔除含登录入口的源" />
 
-                <!--
-                  过滤开关放在主界面：这两个选项会直接减少去重后的书源数量，
-                  藏在「校验设置」里会让用户以为它们只影响校验，看不到书源已经少了。
-                  默认关闭——有没有 loginUrl / captchaUrl 不足以判定书源不可用。
-                -->
-                <com.google.android.material.materialswitch.MaterialSwitch
-                    android:id="@+id/switchCleanLogin"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:text="剔除含登录入口的源" />
+                    <com.google.android.material.materialswitch.MaterialSwitch
+                        android:id="@+id/switchDeleteCaptcha"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:text="剔除含验证码配置的源" />
+                </LinearLayout>
+            </LinearLayout>
+        </com.google.android.material.card.MaterialCardView>
 
-                <com.google.android.material.materialswitch.MaterialSwitch
-                    android:id="@+id/switchDeleteCaptcha"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:text="剔除含验证码配置的源" />
+        <!-- ═══ 卡片 3：执行 ═══ -->
+        <com.google.android.material.card.MaterialCardView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            app:cardElevation="1dp"
+            app:cardUseCompatPadding="true">
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical"
+                android:padding="16dp">
 
                 <com.google.android.material.button.MaterialButton
                     android:id="@+id/btnParse"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginTop="8dp"
                     android:text="@string/parse_network" />
 
-                <!-- 重定向同站检测：原来藏在「分享/导入」二级菜单里，用户反馈不好找 -->
+                <!-- 检测类操作合并成一个入口：原来「重定向」和「内容相似」两个
+                     并列按钮与主按钮「解析网络源」语义混淆，用户不知道先点哪个。 -->
                 <com.google.android.material.button.MaterialButton
-                    android:id="@+id/btnRedirectCheck"
+                    android:id="@+id/btnMoreChecks"
                     style="@style/Widget.Material3.Button.OutlinedButton"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginTop="4dp"
-                    android:text="检测重定向同站（需联网）" />
-
-                <!-- 内容相似检测：抓出「换了域名但内容一样」的镜像站，
-                     重定向检测查不到这类 -->
-                <com.google.android.material.button.MaterialButton
-                    android:id="@+id/btnContentSimilarity"
-                    style="@style/Widget.Material3.Button.OutlinedButton"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="4dp"
-                    android:text="检测内容相似书源（需联网）" />
+                    android:layout_marginTop="8dp"
+                    android:text="更多检测（需联网）▼" />
 
                 <com.google.android.material.button.MaterialButton
                     android:id="@+id/btnShare"
