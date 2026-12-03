@@ -50,6 +50,8 @@ public class MainActivity extends AppCompatActivity {
   private View dedupePage;
   private WebView yck;
   private TextView yckSiteButton, yckRefreshButton, backgroundTaskChip;
+  /** YCK 页面加载进度条（叠在 WebView 顶部，不影响布局）。 */
+  private LinearProgressIndicator yckLoadingBar;
   private FrameLayout pageContainer;
   private TabLayout tabs;
   private TextInputEditText etUrls;
@@ -1523,6 +1525,13 @@ public class MainActivity extends AppCompatActivity {
         }
         tvFailReasons.setText(sb.toString());
         tvFailReasons.setVisibility(View.VISIBLE);
+        // 只显示两行，点一下看完整原因列表（原因串可能十几种，全展开会把操作挤出屏幕）
+        final String fullReasons = sb.toString();
+        tvFailReasons.setOnClickListener(v -> new MaterialAlertDialogBuilder(this)
+            .setTitle("失败原因")
+            .setMessage(fullReasons)
+            .setNegativeButton("关闭", null)
+            .show());
       } else {
         tvFailReasons.setVisibility(View.GONE);
       }
@@ -2090,7 +2099,7 @@ public class MainActivity extends AppCompatActivity {
     backgroundTaskChip.setMaxLines(1);
     backgroundTaskChip.setPadding(dp(14), 0, dp(14), 0);
     GradientDrawable background = new GradientDrawable();
-    background.setColor(0xff6750A4);
+    background.setColor(ContextCompat.getColor(this, R.color.md_theme_primary));
     background.setCornerRadius(dp(19));
     backgroundTaskChip.setBackground(background);
     backgroundTaskChip.setElevation(dp(6));
@@ -2121,7 +2130,7 @@ public class MainActivity extends AppCompatActivity {
     yckRefreshButton.setGravity(Gravity.CENTER);
     yckRefreshButton.setPadding(dp(14), 0, dp(14), 0);
     GradientDrawable background = new GradientDrawable();
-    background.setColor(0xff6750A4);
+    background.setColor(ContextCompat.getColor(this, R.color.md_theme_primary));
     background.setCornerRadius(dp(21));
     yckRefreshButton.setBackground(background);
     yckRefreshButton.setElevation(dp(6));
@@ -2155,7 +2164,7 @@ public class MainActivity extends AppCompatActivity {
     yckSiteButton.setGravity(Gravity.CENTER);
     yckSiteButton.setPadding(dp(14), 0, dp(14), 0);
     GradientDrawable background = new GradientDrawable();
-    background.setColor(0xff007AFF);
+    background.setColor(ContextCompat.getColor(this, R.color.md_theme_secondary));
     background.setCornerRadius(dp(21));
     yckSiteButton.setBackground(background);
     yckSiteButton.setElevation(dp(6));
@@ -2189,6 +2198,29 @@ public class MainActivity extends AppCompatActivity {
   }
 
   private void setupYck() {
+    // 加载进度条：WebView 加载期间在顶部显示一条细进度，
+    // 否则点站点/刷新后页面白屏几秒，用户不知道是不是卡住了。
+    yckLoadingBar = new LinearProgressIndicator(this);
+    yckLoadingBar.setIndeterminate(false);
+    yckLoadingBar.setMax(100);
+    yckLoadingBar.setTrackThickness(dp(3));
+    yckLoadingBar.setVisibility(View.GONE);
+    FrameLayout.LayoutParams barLp = new FrameLayout.LayoutParams(
+        FrameLayout.LayoutParams.MATCH_PARENT, dp(3), Gravity.TOP);
+    pageContainer.addView(yckLoadingBar, barLp);
+
+    yck.setWebChromeClient(new WebChromeClient() {
+      @Override public void onProgressChanged(WebView view, int newProgress) {
+        if (state.isDestroyed() || yckLoadingBar == null) return;
+        if (newProgress >= 100) {
+          yckLoadingBar.setVisibility(View.GONE);
+        } else {
+          yckLoadingBar.setVisibility(View.VISIBLE);
+          yckLoadingBar.setProgressCompat(newProgress, true);
+        }
+      }
+    });
+
     WebSettings s = yck.getSettings();
     s.setJavaScriptEnabled(true);
     s.setDomStorageEnabled(true);
