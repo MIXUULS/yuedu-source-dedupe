@@ -206,6 +206,28 @@ public class MainActivityUiRegressionTest {
     assertTrue("概览应说明后果，实际: " + dirtyText, dirtyText.contains("同名源"));
   }
 
+  /**
+   * 撤销清理的 UI 入口：没有快照时给说明，不弹空列表。
+   */
+  @Test
+  public void restoreSnapshots_explainsWhenEmpty() throws Exception {
+    // 清掉可能存在的快照目录
+    java.io.File snapDir = new java.io.File(
+        ApplicationProvider.getApplicationContext().getFilesDir(), "clean_snapshots");
+    if (snapDir.exists()) {
+      java.io.File[] kids = snapDir.listFiles();
+      if (kids != null) for (java.io.File k : kids) k.delete();
+    }
+
+    invokePrivate("showRestoreSnapshots");
+
+    Dialog d = latestDialog();
+    assertNotNull("没有快照时也应弹说明对话框", d);
+    String text = collectText(d.getWindow().getDecorView());
+    assertTrue("应说明还没有快照，实际: " + text,
+        text.contains("还没有清理快照"));
+  }
+
   private Dialog latestDialog() {
     List<Dialog> dialogs = ShadowDialog.getShownDialogs();
     if (dialogs == null || dialogs.isEmpty()) return null;

@@ -70,6 +70,8 @@ public class MainActivity extends AppCompatActivity {
   private TextView tvKindExportChevron;
   private TextView tvExportPreview;
   private final Map<SourceKind, KindRow> kindRows = new EnumMap<>(SourceKind.class);
+  /** 清理撤销快照存储（filesDir/clean_snapshots）。 */
+  private CleanSnapshotStore snapshotStore;
   private LinearProgressIndicator progressBar;
   private MaterialSwitch switchCleanNames, switchOnlyUsable, switchCleanLogin, switchDeleteCaptcha;
   private MaterialButtonToggleGroup modeGroup;
@@ -173,6 +175,7 @@ public class MainActivity extends AppCompatActivity {
     }
 
     yckSite = YckSite.fromPreference(getSharedPreferences("yck", MODE_PRIVATE).getString("site", "main"));
+    snapshotStore = new CleanSnapshotStore(getFilesDir());
     loadCheckSettings();
     loadCheckHistory();
     loadPendingCheckUrls();
@@ -1688,6 +1691,155 @@ public class MainActivity extends AppCompatActivity {
       default: return String.valueOf(k);
     }
   }
+  // ═══════════════ 清理撤销快照 ═══════════════
+
+  /**
+   * 清理操作前保存一份快照，供「撤销上次清理」用。
+   *
+   * <p>本应用所有清理都不可逆（移除死站、合并重定向组、批量删除）。
+   * 用户一旦手滑只能回去重找原始 JSON，而原始 JSON 往往早就不在了。
+   *
+   * <p>这里在<b>改数据之前</b>调用，所以快照里是「清理前」的完整状态。
+   * 失败不阻塞清理流程——撤销是加分项，不能因为它写盘失败就不让用户清理。
+   */
+  private void saveCleanSnapshot(String reason) {
+    try {
+      if (snapshotStore == null) return;
+      List<SourceRecord> local;
+      List<SourceRecord> network;
+      synchronized (buckets) {
+        local = buckets.localSnapshot();
+        network = buckets.networkSnapshot();
+      }
+      snapshotStore.save(reason, local, network);
+    } catch (Exception e) {
+      // 写盘失败不影响正常清理，但要让用户知道撤销可能不可用
+      toast("快照保存失败，本次清理将无法撤销");
+    }
+  }
+
+  /** 列出可恢复的清理快照，选一个恢复。 */
+  private void showRestoreSnapshots() {
+    if (snapshotStore == null) { toast("快照功能不可用"); return; }
+    final List<CleanSnapshotStore.Meta> list = snapshotStore.list();
+    if (list.isEmpty()) {
+      new MaterialAlertDialogBuilder(this)
+          .setTitle("撤销清理")
+          .setMessage("还没有清理快照。\n\n每次执行移除/合并/批量删除前会自动保存一份，"
+              + "最多保留 " + CleanSnapshotStore.MAX_SNAPSHOTS + " 份。")
+          .setPositiveButton("知道了", null)
+          .show();
+      return;
+    }
+
+    LinearLayout ll = new LinearLayout(this);
+    ll.setOrientation(LinearLayout.VERTICAL);
+    ll.setPadding(dp(8), dp(12), dp(8), dp(4));
+
+    TextView hint = new TextView(this);
+    hint.setText("恢复会用快照替换当前全部书源。恢复前会先给当前状态存一份快照，可以再退回来。");
+    hint.setTextSize(12);
+    hint.setAlpha(0.7f);
+    hint.setPadding(dp(12), 0, dp(12), dp(8));
+    ll.addView(hint);
+
+    for (CleanSnapshotStore.Meta m : list) {
+      ll.addView(sheetButton(
+          formatSnapshotTime(m.at) + " · " + m.reason,
+          "本地 " + m.localCount + " · 网络 " + m.networkCount + " · 共 " + m.total() + " 条",
+          v -> { dismissDialog(ll); confirmRestore(m); }));
+    }
+
+    ScrollView sc = new ScrollView(this);
+    sc.addView(ll);
+    new MaterialAlertDialogBuilder(this)
+        .setTitle("撤销清理（" + list.size() + " 份快照）")
+        .setView(sc)
+        .setNegativeButton("关闭", null)
+        .show();
+  }
+
+  /** 恢复前再确认一次，说清会发生什么。 */
+  private void confirmRestore(final CleanSnapshotStore.Meta meta) {
+    new MaterialAlertDialogBuilder(this)
+        .setTitle("恢复到「" + meta.reason + "」之前")
+        .setMessage("当前 " + currentSourceCount() + " 条书源会被替换成快照里的 "
+            + meta.total() + " 条（本地 " + meta.localCount
+            + " · 网络 " + meta.networkCount + "）。\n\n"
+            + "恢复前会先保存当前状态，所以这一步本身也可以再退回来。")
+        .setNegativeButton("取消", null)
+        .setPositiveButton("恢复", (d, w) -> doRestore(meta))
+        .show();
+  }
+
+  /** 真正执行恢复。 */
+  private void doRestore(final CleanSnapshotStore.Meta meta) {
+    // 先给当前状态存一份，否则「恢复」这个动作本身不可撤销
+    saveCleanSnapshot("恢复前自动备份");
+
+    new Thread(() -> {
+      CleanSnapshotStore.Snapshot snap;
+      try {
+        snap = snapshotStore.load(meta);
+      } catch (Exception e) {
+        runOnUiThread(() -> toast("快照读取失败：" + e.getMessage()));
+        return;
+      }
+      runOnUiThread(() -> {
+        if (state.isDestroyed() || isFinishing()) return;
+
+        synchronized (buckets) {
+          buckets.clearAll();
+          buckets.addLocal(snap.local);
+          buckets.addNetwork(snap.network);
+        }
+        // 顺序号接着恢复的数据往下排，否则新导入的源会从 0 开始撞号
+        int maxOrder = 0;
+        for (SourceRecord s : snap.local) maxOrder = Math.max(maxOrder, s.getOrder() + 1);
+        for (SourceRecord s : snap.network) maxOrder = Math.max(maxOrder, s.getOrder() + 1);
+        orderAssigner.set(maxOrder);
+
+        // 校验结果与旧书源绑定了，恢复后必须清空——留着会显示对不上的统计
+        checkResults.clear();
+        extraInvalid.clear();
+
+        // 同步算一次去重并刷新界面（不走异步 recompute，避免代际守卫把结果作废）
+        final List<SourceRecord> all;
+        synchronized (buckets) { all = buckets.all(); }
+        DedupeResult restored = DedupeEngine.run(all, mode, cleanNames, true);
+        result = new DedupeResult(all.size(), restored.getRetained(),
+            restored.getDuplicateGroups(), restored.getInvalid());
+        partial = false;
+
+        cardResult.setVisibility(View.VISIBLE);
+        setStatValue(R.id.tileOriginal, result.getOriginalCount());
+        setStatValue(R.id.tileDup, result.getDuplicateCount());
+        setStatValue(R.id.tileKept, result.getRetained().size());
+        setStatValue(R.id.tileBad, result.getInvalid().size());
+        tvStats.setText(ResultSummary.format(mode, buckets.localCount(),
+            buckets.networkCount(), result, false));
+        btnImport.setEnabled(!result.getRetained().isEmpty());
+        btnSave.setEnabled(!result.getRetained().isEmpty());
+        renderKindExportSwitches();
+        refreshExportPreview();
+        renderCheckStats();
+
+        toast("已恢复：" + snap.total() + " 条书源（校验结果已清空，请重新校验）");
+        persistSessionAsync();
+      });
+    }, "snapshot-restore").start();
+  }
+
+  /** 当前书源总数（本地 + 网络）。 */
+  private int currentSourceCount() {
+    synchronized (buckets) { return buckets.localCount() + buckets.networkCount(); }
+  }
+
+  /** 把毫秒时间戳格式化成「MM-dd HH:mm」。 */
+  private String formatSnapshotTime(long millis) {
+    return new java.text.SimpleDateFormat("MM-dd HH:mm", java.util.Locale.getDefault())
+        .format(new java.util.Date(millis));
+  }
   /** 校验明细入口：先选状态筛选，再按耗时降序查看。 */
   private void showCheckDetail() {
     List<CheckSourceResult> list = getCheckResultsForDisplay();
@@ -1871,6 +2023,7 @@ public class MainActivity extends AppCompatActivity {
     result = pruned.result;
     checkResults = new ArrayList<>(pruned.checkResults);
     // 同步从数据源头移除：否则「重新去重」会把刚删的源全部算回来
+    saveCleanSnapshot("批量删除书源");
     synchronized (buckets) { buckets.removeByUrls(urls); }
     // 同步刷新统计卡片：否则删完书源后"有效/重复"数字还停留在删除前
     setStatValue(R.id.tileKept, result.getRetained().size());
@@ -2535,6 +2688,7 @@ public class MainActivity extends AppCompatActivity {
     android.view.SubMenu clean = menu.addSubMenu("清理");
     clean.add(0, 9, 0, "导出站点已死的源（" + dead + " 条）");
     clean.add(0, 10, 0, "移除站点已死的源（" + dead + " 条）");
+    clean.add(0, 12, 0, "撤销上次清理");
 
     android.view.SubMenu analyze = menu.addSubMenu("分析");
     analyze.add(0, 5, 0, "合并同域校验结果");
@@ -2555,6 +2709,7 @@ public class MainActivity extends AppCompatActivity {
       else if (id == 9) exportDeadSiteSources();
       else if (id == 10) removeDeadSiteSources();
       else if (id == 11) showConflictAudit();
+      else if (id == 12) showRestoreSnapshots();
       return true;
     });
     pm.show();
@@ -3045,6 +3200,7 @@ public class MainActivity extends AppCompatActivity {
         .setNegativeButton("取消", null)
         .setPositiveButton("合并", (dd, ww) -> {
           ResultPruner.Pruned pruned = ResultPruner.prune(result, checkResults, removeUrls);
+          saveCleanSnapshot("合并重定向同站");
           synchronized (buckets) { buckets.removeByUrls(removeUrls); }
           checkResults = pruned.checkResults;
           if (pruned.result != null) result = pruned.result;
@@ -3084,6 +3240,7 @@ public class MainActivity extends AppCompatActivity {
           // ResultPruner 会同时清理 retained / duplicateGroups / checkResults 三份数据，
           // 所以不需要再单独过滤 checkResults。
           ResultPruner.Pruned pruned = ResultPruner.prune(result, checkResults, deadUrls);
+          saveCleanSnapshot("移除站点已死的源");
           synchronized (buckets) { buckets.removeByUrls(deadUrls); }
           checkResults = pruned.checkResults;
           if (pruned.result != null) result = pruned.result;
@@ -3844,6 +4001,7 @@ public class MainActivity extends AppCompatActivity {
           .apply();
 
       loadCheckSettings();
+
       restorePrefs();
       toast("设置已还原");
     } catch (Exception e) {
