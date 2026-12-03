@@ -3,14 +3,17 @@ package com.mina.yuedu.check;
 import com.mina.yuedu.model.SourceRecord;
 import com.mina.yuedu.network.SystemProxy;
 
+import java.io.IOException;
 import java.io.InputStream;
 import java.net.HttpURLConnection;
 import java.net.Proxy;
 import java.net.URL;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CountDownLatch;
@@ -26,8 +29,7 @@ import java.util.concurrent.atomic.AtomicInteger;
  * 为什么要独立实现而不复用 {@link HttpProbe}：
  * <pre>
  *   HttpProbe 是给「校验」用的——它要解析书源 header、处理编码、读 body，
- *   单次成本高。重定向探测只关心一件事：这个 URL 最终落到哪个主机。
- *   用 HEAD 请求 + 不读 body，单次成本低一个数量级，万级书源才跑得动。
+ *   单次成本高。重定向探测优先用 HEAD，只在需要排除异常跨站落点时读取少量正文。
  * </pre>
  *
  * 并发与限流：
@@ -43,6 +45,19 @@ public final class RedirectProbe {
   public static final int DEFAULT_CONCURRENCY = 32;
   /** 单条探测超时（毫秒）。 */
   private static final int PROBE_TIMEOUT_MS = 8000;
+  private static final int LANDING_TIMEOUT_MS = 2000;
+  private static final int LANDING_PREFIX_BYTES = 8 * 1024;
+
+  // 区分明确拒绝和请求失败，避免把停放页当作需要 GET 回退的 HEAD 失败。
+  private static final Landing REJECTED = new Landing(null);
+
+  private static final class Landing {
+    final String url;
+
+    Landing(String url) {
+      this.url = url;
+    }
+  }
 
   /** 探测进度回调，供界面显示。 */
   public interface Listener {
@@ -132,9 +147,9 @@ public final class RedirectProbe {
     }
 
     try {
-      // 总预算：按并发批次估算，留足余量
+      // 总预算按并发批次估算，给跨站补查预留连接与读取时间。
       long budgetMs = (long) Math.ceil(total / (double) DEFAULT_CONCURRENCY)
-          * (PROBE_TIMEOUT_MS + 2000L);
+          * (PROBE_TIMEOUT_MS + 2L * LANDING_TIMEOUT_MS + 2000L);
       budgetMs = Math.max(30_000L, Math.min(budgetMs, 15 * 60_000L));
       latch.await(budgetMs, TimeUnit.MILLISECONDS);
     } catch (InterruptedException ie) {
@@ -150,30 +165,36 @@ public final class RedirectProbe {
   /**
    * 解析单个 URL 的最终落地地址。
    *
-   * 先用 HEAD（便宜），部分服务器不支持 HEAD 时退回 GET 但立刻断开不读 body。
+   * 先用 HEAD；必要时回退 GET，或只对跨主机的最终落点补查一次。
    */
   String resolveFinalUrl(String rawUrl) {
     String url = stripIdentity(rawUrl);
     if (url == null) return null;
     if (!url.startsWith("http://") && !url.startsWith("https://")) return null;
 
-    String head = tryFetch(url, true);
-    if (head != null) return head;
-    return tryFetch(url, false);
+    Landing head = tryFetch(url, url, true, true);
+    if (head == null) {
+      Landing fallback = tryFetch(url, url, false, true);
+      return fallback == null ? null : fallback.url;
+    }
+    if (head == REJECTED) return null;
+
+    // 同主机不会进入跨站聚类；补查直接请求最终页，不重走跳转链，也不替换 HEAD 落点。
+    if (isCrossHost(url, head.url) && !cancelled.get()
+        && tryFetch(head.url, url, false, false) == REJECTED) {
+      return null;
+    }
+    return head.url;
   }
 
-  /**
-   * 发一次请求只取最终地址，不读 body。
-   *
-   * @param useHead true 用 HEAD，false 用 GET（拿到响应头就断开）
-   */
-  private String tryFetch(String url, boolean useHead) {
+  private Landing tryFetch(String url, String origin, boolean useHead, boolean followRedirects) {
     HttpURLConnection c = null;
     try {
       c = (HttpURLConnection) new URL(url).openConnection(resolveProxy());
-      c.setConnectTimeout(PROBE_TIMEOUT_MS);
-      c.setReadTimeout(PROBE_TIMEOUT_MS);
-      c.setInstanceFollowRedirects(true);
+      int timeout = followRedirects ? PROBE_TIMEOUT_MS : LANDING_TIMEOUT_MS;
+      c.setConnectTimeout(timeout);
+      c.setReadTimeout(timeout);
+      c.setInstanceFollowRedirects(followRedirects);
       c.setRequestMethod(useHead ? "HEAD" : "GET");
       c.setRequestProperty("User-Agent",
           "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
@@ -184,26 +205,47 @@ public final class RedirectProbe {
       int code = c.getResponseCode();
       // 4xx/5xx 也算「知道落点了」——最终 URL 可能已经变了
       String finalUrl = c.getURL() == null ? null : c.getURL().toString();
-      if (code <= 0) return null;
-      // 只有 HEAD 不被支持（405/501）时才需要退回 GET
+      if (code <= 0 || finalUrl == null) return null;
+      if (RedirectLandingFilter.isParkingHost(RedirectCluster.hostOf(finalUrl))) return REJECTED;
+      // 保留原有 HEAD 回退条件；已确认的停放商不必再请求。
       if (useHead && (code == 405 || code == 501 || code == 403)) {
         return null;   // 让调用方试 GET
       }
-      return finalUrl;
+      if (!useHead && isCrossHost(origin, finalUrl) && isBlockedLanding(c, code)) return REJECTED;
+      return new Landing(finalUrl);
     } catch (Exception e) {
       return null;
     } finally {
-      if (c != null) {
-        try {
-          InputStream in = c.getErrorStream();
-          if (in != null) in.close();
-          InputStream es = c.getInputStream();
-          if (es != null) es.close();
-        } catch (Exception ignored) {
-          // 只关心地址，流没关掉也无妨（连接已 Connection: close）
-        }
-        c.disconnect();
+      if (c != null) c.disconnect();
+    }
+  }
+
+  private static boolean isCrossHost(String origin, String landing) {
+    String from = RedirectCluster.normalizeHost(RedirectCluster.hostOf(origin));
+    String to = RedirectCluster.normalizeHost(RedirectCluster.hostOf(landing));
+    return !from.isEmpty() && !to.isEmpty() && !from.equals(to);
+  }
+
+  private static boolean isBlockedLanding(HttpURLConnection connection, int code) {
+    String contentType = connection.getContentType();
+    if (contentType == null || (code >= 300 && code < 400)) return false;
+    String mime = contentType.split(";", 2)[0].trim().toLowerCase(Locale.ROOT);
+    if (!mime.equals("text/html") && !mime.equals("application/xhtml+xml")) return false;
+
+    // 只读 HTML 前 8 KiB，兼顾拦截页常见的 4xx 状态；读不到文案不等于确认拦截。
+    try (InputStream in = code >= 400 ? connection.getErrorStream() : connection.getInputStream()) {
+      if (in == null) return false;
+      byte[] bytes = new byte[LANDING_PREFIX_BYTES];
+      int size = 0;
+      while (size < bytes.length) {
+        int count = in.read(bytes, size, bytes.length - size);
+        if (count < 0) break;
+        size += count;
       }
+      return RedirectLandingFilter.isParkingOrBlockedHtml(
+          HttpProbe.decode(Arrays.copyOf(bytes, size), contentType));
+    } catch (IOException ignored) {
+      return false;
     }
   }
 

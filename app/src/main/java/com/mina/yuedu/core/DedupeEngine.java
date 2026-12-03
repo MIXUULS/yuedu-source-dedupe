@@ -1,4 +1,5 @@
 package com.mina.yuedu.core;
+import com.mina.yuedu.check.SourceKind;
 import com.mina.yuedu.model.*;
 import java.util.*;
 public final class DedupeEngine {
@@ -54,7 +55,13 @@ public final class DedupeEngine {
         }
       }
       try{
-        String k=UrlNormalizer.key(u, mode);
+        // 去重 key 必须带上内容类型（Issue #1 用户两次反馈）：
+        // 同一个 URL 下可能是两个完全不同的源——比如 ts3.txs12.com 既是小说站
+        // 又是短剧站，bookSourceType 分别是 0 和 4。它们规则不同、用途不同，
+        // 合并掉会直接丢功能，所以类型不同就不算重复。
+        //
+        // 用 \u0000 作分隔符：URL 规范化后不可能含控制字符，不会撞键。
+        String k=UrlNormalizer.key(u, mode) + '\u0000' + SourceKind.of(adapted).name();
         // 恢复出的 URL 与原值不同时，把恢复值写进记录，否则导出后仍然是空地址
         SourceRecord base = u.equals(adapted.getUrl()) ? adapted : withRecoveredUrl(adapted, u);
         SourceRecord v=clean? base.withName(NameCleaner.clean(base.getName())) : base;

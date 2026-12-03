@@ -124,6 +124,22 @@ public class RedirectClusterTest {
         RedirectCluster.cluster(sources, resolved).isEmpty());
   }
 
+  @Test public void excludesParkingMappingsWithoutLosingNormalCluster() {
+    List<SourceRecord> sources = Arrays.asList(
+        src(0, "A", "https://a.example"), src(1, "B", "https://b.example"),
+        src(2, "C", "https://c.example"), src(3, "D", "https://d.example"));
+    Map<String, String> resolved = map(
+        "https://a.example", "https://SALE.SEDO.COM./one",
+        "https://b.example", "https://sale.sedo.com/two",
+        "https://c.example", "https://not-sedo.com/",
+        "https://d.example", "https://not-sedo.com/");
+
+    List<RedirectCluster.Group> groups = RedirectCluster.cluster(sources, resolved);
+    assertEquals(1, groups.size());
+    assertEquals("not-sedo.com", groups.get(0).finalHost);
+    assertEquals(2, groups.get(0).size());
+  }
+
   /** PC 站跳手机站不算跨站重定向（归一化后同主机）。 */
   @Test public void doesNotClusterWwwToMobile() {
     List<SourceRecord> sources = Arrays.asList(

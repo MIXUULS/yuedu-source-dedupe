@@ -83,7 +83,8 @@ public final class RedirectCluster {
       if (finalUrl == null || finalUrl.trim().isEmpty()) continue;
 
       String finalHost = hostOf(finalUrl);
-      if (finalHost == null || finalHost.isEmpty()) continue;
+      if (finalHost == null || finalHost.isEmpty()
+          || RedirectLandingFilter.isParkingHost(finalHost)) continue;
       finalHost = normalizeHost(finalHost);
 
       String origHost = hostOf(original);
