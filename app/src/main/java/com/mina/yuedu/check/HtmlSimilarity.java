@@ -40,8 +40,15 @@ import java.util.TreeSet;
  */
 public final class HtmlSimilarity {
 
-  /** 默认重合率阈值。 */
-  public static final double DEFAULT_THRESHOLD = 0.7;
+  /**
+   * 默认重合率阈值。
+   *
+   * 定 0.9 而不是更低的 0.7：首页里「畅销榜」「分类导航」「热门推荐」
+   * 这类内容在不同站之间本来就高度雷同，阈值太低会把无关站点判成同一套。
+   * 用户实测反馈也是 0.7 误判偏高（Issue #1）。
+   * 宁可漏判也不要误判——漏判只是少合并几条，误判会删掉本来能用的书源。
+   */
+  public static final double DEFAULT_THRESHOLD = 0.9;
   /** 句子最短汉字数。低于这个长度没有区分度。 */
   public static final int MIN_SENTENCE = 5;
   /** 一个页面至少要有这么多句块才参与比较，否则样本太少容易误判。 */

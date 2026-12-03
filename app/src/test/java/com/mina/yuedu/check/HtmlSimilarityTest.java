@@ -172,4 +172,35 @@ public class HtmlSimilarityTest {
     assertTrue(HtmlSimilarity.cluster(
         Arrays.asList(fp("https://a.com", "一句", "二句", "三句")), 0.7).isEmpty());
   }
+
+  // ---------- 默认阈值（Issue #1：用户实测 0.7 误判偏高） ----------
+
+  /**
+   * 默认阈值必须是 0.9。
+   *
+   * 首页的「畅销榜/分类导航/热门推荐」在不同站之间本来就高度雷同，
+   * 0.7 会把无关站点判成同一套内容。宁可漏判也不要误判——
+   * 漏判只是少合并几条，误判会删掉本来能用的书源。
+   */
+  @Test public void defaultThresholdIsStrict() {
+    assertEquals("默认阈值应为 0.9", 0.9, HtmlSimilarity.DEFAULT_THRESHOLD, 0.0001);
+  }
+
+  /** 重合率 2/3 的两组，在默认阈值下**不应**成组。 */
+  @Test public void partialOverlapNotClusteredByDefault() {
+    List<HtmlSimilarity.Fingerprint> prints = Arrays.asList(
+        fp("https://a.com", "共同句子一", "共同句子二", "甲独有的句子呀"),
+        fp("https://b.com", "共同句子一", "共同句子二", "乙独有的句子呀"));
+    assertTrue("2/3 重合在默认阈值下不该成组",
+        HtmlSimilarity.cluster(prints, HtmlSimilarity.DEFAULT_THRESHOLD).isEmpty());
+  }
+
+  /** 完全重合的两组，在默认阈值下仍应成组。 */
+  @Test public void identicalContentStillClusteredByDefault() {
+    List<HtmlSimilarity.Fingerprint> prints = Arrays.asList(
+        fp("https://a.com", "完全相同的句子一", "完全相同的句子二", "完全相同的句子三"),
+        fp("https://b.com", "完全相同的句子一", "完全相同的句子二", "完全相同的句子三"));
+    assertFalse("完全重合应成组",
+        HtmlSimilarity.cluster(prints, HtmlSimilarity.DEFAULT_THRESHOLD).isEmpty());
+  }
 }
