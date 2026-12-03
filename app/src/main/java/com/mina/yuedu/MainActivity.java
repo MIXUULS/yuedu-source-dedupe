@@ -776,9 +776,9 @@ public class MainActivity extends AppCompatActivity {
     hint.setPadding(dp(12), 0, dp(12), dp(8));
     ll.addView(hint);
 
-    ll.addView(sheetButton("🔀 重定向同站（谁跳到了同一处）",
+    ll.addView(sheetButton("🔀 重定向同站", "找出跳转到同一个站点的不同域名，可合并",
         v -> { dismissDialog(ll); checkRedirectDuplicates(); }));
-    ll.addView(sheetButton("🧬 内容相似（换了域名但内容一样）",
+    ll.addView(sheetButton("🧬 内容相似", "找出换了域名重建、但内容一样的镜像站",
         v -> { dismissDialog(ll); checkContentSimilarity(); }));
 
     new MaterialAlertDialogBuilder(this)
@@ -2318,22 +2318,40 @@ public class MainActivity extends AppCompatActivity {
   }
 
   /** 导出下拉菜单：分类导出（可用/不可用/非HTTP）+ CSV + 合并同域校验结果。 */
+  /**
+   * 「导出 ▼」菜单。
+   *
+   * 原来 10 项平铺在一个弹窗里，混了三种性质（导出 / 清理 / 分析），
+   * 用户要在一堆相似选项里分辨哪个是「导出」哪个是「删除」。
+   * 现在按性质分三个子菜单。
+   */
   private void showExportMenu() {
     PopupMenu pm = new PopupMenu(this, btnExport);
-    pm.getMenu().add(0, 1, 0, "导出可用书源");
-    pm.getMenu().add(0, 2, 1, "导出不可用书源");
-    // 新增：区分「站点已死」与「站点在线但规则失效」。
+    android.view.Menu menu = pm.getMenu();
+
+    // 站点已死数量提前算出来，两个子菜单都要用
+    UsabilityBuckets buckets = UsabilityBuckets.split(checkResults);
+    int dead = buckets.siteDead.size();
+
+    android.view.SubMenu export = menu.addSubMenu("导出书源");
+    export.add(0, 1, 0, "可用书源");
+    export.add(0, 2, 0, "不可用书源");
+    export.add(0, 3, 0, "非 HTTP 书源");
+    export.add(0, 4, 0, "CSV（可在电脑打开）");
+    export.add(0, 6, 0, "优质源（评分≥70）");
+
+    // 区分「站点已死」与「站点在线但规则失效」：
     // 用户要的是「去除无论如何都不能用的网站」——403/404/超时都不算，
     // 只有 DNS 失败与连接被拒才是换什么手段都救不回来的。
-    UsabilityBuckets buckets = UsabilityBuckets.split(checkResults);
-    pm.getMenu().add(0, 9, 2, "导出站点已死的源（" + buckets.siteDead.size() + " 条）");
-    pm.getMenu().add(0, 10, 3, "移除站点已死的源（" + buckets.siteDead.size() + " 条）");
-    pm.getMenu().add(0, 3, 4, "导出非HTTP书源");
-    pm.getMenu().add(0, 4, 5, "导出 CSV（可在电脑打开）");
-    pm.getMenu().add(0, 5, 6, "合并同域校验结果");
-    pm.getMenu().add(0, 6, 7, "导出优质源（评分≥70）");
-    pm.getMenu().add(0, 7, 8, "同域优化建议");
-    pm.getMenu().add(0, 8, 9, "智能优选导出（评分≥70，每域最多2个）");
+    android.view.SubMenu clean = menu.addSubMenu("清理");
+    clean.add(0, 9, 0, "导出站点已死的源（" + dead + " 条）");
+    clean.add(0, 10, 0, "移除站点已死的源（" + dead + " 条）");
+
+    android.view.SubMenu analyze = menu.addSubMenu("分析");
+    analyze.add(0, 5, 0, "合并同域校验结果");
+    analyze.add(0, 7, 0, "同域优化建议");
+    analyze.add(0, 8, 0, "智能优选导出（评分≥70，每域最多 2 个）");
+
     pm.setOnMenuItemClickListener(item -> {
       int id = item.getItemId();
       if (id == 1) exportByCategory("可用");
@@ -3236,13 +3254,79 @@ public class MainActivity extends AppCompatActivity {
     return root;
   }
 
-  private TextView sheetButton(String text, View.OnClickListener l) {
-    TextView tv = new TextView(this);
-    tv.setText(text);
-    tv.setPadding(0, dp(12), 0, dp(12));
-    tv.setTextSize(15);
-    tv.setOnClickListener(l);
-    return tv;
+  /**
+   * 二级菜单里的一行可选条目。
+   *
+   * 原来的实现是「裸 TextView + 点击监听」：没有背景、没有点击态、没有箭头，
+   * 看起来就是一段普通文字，用户不知道能点。
+   * 现在做成标准列表项：整行可点、有水波纹、右侧带箭头。
+   *
+   * @param text     主标题
+   * @param subtitle 副标题（可空）。有副标题时两行排版
+   * @param l        点击回调
+   */
+  private View sheetButton(String text, String subtitle, View.OnClickListener l) {
+    LinearLayout row = new LinearLayout(this);
+    row.setOrientation(LinearLayout.HORIZONTAL);
+    row.setGravity(Gravity.CENTER_VERTICAL);
+    row.setBackgroundResource(selectableItemBackground());
+    row.setClickable(true);
+    row.setFocusable(true);
+    row.setPadding(dp(16), dp(14), dp(12), dp(14));
+    row.setOnClickListener(l);
+
+    LinearLayout textCol = new LinearLayout(this);
+    textCol.setOrientation(LinearLayout.VERTICAL);
+    textCol.setLayoutParams(new LinearLayout.LayoutParams(0,
+        LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+
+    TextView title = new TextView(this);
+    title.setText(text);
+    title.setTextSize(15);
+    title.setTextColor(getColor(R.color.md_theme_on_surface));
+    textCol.addView(title);
+
+    if (subtitle != null && !subtitle.isEmpty()) {
+      TextView sub = new TextView(this);
+      sub.setText(subtitle);
+      sub.setTextSize(12);
+      sub.setAlpha(0.6f);
+      sub.setTextColor(getColor(R.color.md_theme_on_surface));
+      sub.setPadding(0, dp(3), 0, 0);
+      textCol.addView(sub);
+    }
+    row.addView(textCol);
+
+    // 右侧箭头：明确告诉用户「这一行能点进去」
+    TextView chevron = new TextView(this);
+    chevron.setText("›");
+    chevron.setTextSize(20);
+    chevron.setAlpha(0.45f);
+    chevron.setTextColor(getColor(R.color.md_theme_on_surface));
+    chevron.setPadding(dp(8), 0, 0, 0);
+    row.addView(chevron);
+
+    return row;
+  }
+
+  /** 兼容旧调用：无副标题的菜单行。 */
+  private View sheetButton(String text, View.OnClickListener l) {
+    return sheetButton(text, null, l);
+  }
+
+  /**
+   * 取 {@code ?attr/selectableItemBackground} 的 drawable 资源 id（点击时有水波纹）。
+   *
+   * 用 {@link android.content.ContextThemeWrapper#getTheme()} 的 resolveAttribute 而不是
+   * obtainStyledAttributes(int[])：后者要求传入 styleable 资源数组，
+   * 手写 {@code {android.R.attr.xxx}} 会被 Lint 判为 ResourceType 错误。
+   */
+  private int selectableItemBackground() {
+    android.util.TypedValue tv = new android.util.TypedValue();
+    if (getTheme().resolveAttribute(android.R.attr.selectableItemBackground, tv, true)) {
+      return tv.resourceId;
+    }
+    return 0;
   }
 
   /** 复制分享文本到剪贴板。文本为完整书源 JSON 数组，含校验备注。 */

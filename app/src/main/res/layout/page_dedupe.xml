@@ -278,14 +278,19 @@
                     android:text="@string/parse_network" />
 
                 <!-- 检测类操作合并成一个入口：原来「重定向」和「内容相似」两个
-                     并列按钮与主按钮「解析网络源」语义混淆，用户不知道先点哪个。 -->
+                     并列按钮与主按钮「解析网络源」语义混淆，用户不知道先点哪个。
+                     用 TonalButton 而不是 OutlinedButton：描边按钮在浅色背景上
+                     太接近纯文字，用户反馈「不明显」。 -->
                 <com.google.android.material.button.MaterialButton
                     android:id="@+id/btnMoreChecks"
-                    style="@style/Widget.Material3.Button.OutlinedButton"
+                    style="@style/Widget.Material3.Button.TonalButton"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="8dp"
-                    android:text="更多检测（需联网）▼" />
+                    app:icon="@android:drawable/ic_menu_search"
+                    app:iconGravity="textStart"
+                    app:iconPadding="8dp"
+                    android:text="更多检测（需联网）" />
 
                 <com.google.android.material.button.MaterialButton
                     android:id="@+id/btnShare"

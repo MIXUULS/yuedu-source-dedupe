@@ -1,6 +1,16 @@
 <?xml version="1.0" encoding="utf-8"?>
 <menu xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto">
+
+    <!--
+      顺序按使用频率与性质分组（不是随意排列）：
+        1. 校验相关  —— 跑完校验后最常看的三项
+        2. 数据与对比 —— 跨批次/跨版本的分析
+        3. 设置      —— 低频配置
+        4. 关于      —— 放最后
+      Android 的下拉菜单不显示分组标题，所以靠顺序表达分组，避免加子菜单
+      让低频项多一次点击。
+    -->
     <item
         android:id="@+id/action_history"
         android:title="校验历史"
@@ -10,24 +20,24 @@
         android:title="重验失败"
         app:showAsAction="never" />
     <item
-        android:id="@+id/action_preset"
-        android:title="去重预设"
-        app:showAsAction="never" />
-    <item
-        android:id="@+id/action_backup"
-        android:title="设置备份"
-        app:showAsAction="never" />
-    <item
-        android:id="@+id/action_compare"
-        android:title="版本对比"
+        android:id="@+id/action_health"
+        android:title="书源健康"
         app:showAsAction="never" />
     <item
         android:id="@+id/action_report"
         android:title="变更报告"
         app:showAsAction="never" />
     <item
-        android:id="@+id/action_health"
-        android:title="书源健康"
+        android:id="@+id/action_compare"
+        android:title="版本对比"
+        app:showAsAction="never" />
+    <item
+        android:id="@+id/action_preset"
+        android:title="去重预设"
+        app:showAsAction="never" />
+    <item
+        android:id="@+id/action_backup"
+        android:title="设置备份"
         app:showAsAction="never" />
     <item
         android:id="@+id/action_about"
