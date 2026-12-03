@@ -106,6 +106,11 @@ public final class HtmlSimilarity {
     for (String sign : BLOCK_SIGNS) {
       if (html.contains(sign)) return new HashSet<>();
     }
+    // 停放页/拦截页也要排除：域名过期后多个不同域名都会跳到同一家停放商的页面，
+    // 内容完全一样，会被误判成「同一套内容」。这与重定向检测里
+    // RedirectLandingFilter 拦截的是同一类页面，这里直接复用同一套判定，
+    // 避免两处规则各自演化后不一致。
+    if (RedirectLandingFilter.isParkingOrBlockedHtml(html)) return new HashSet<>();
     // 去脚本与样式（用状态机而非正则，避免回溯爆炸）
     String text = stripTagsAndScripts(html);
     return scanChineseRuns(text, Math.max(1, minSentence));

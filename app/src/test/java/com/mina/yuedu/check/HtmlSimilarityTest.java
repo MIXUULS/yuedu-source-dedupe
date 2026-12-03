@@ -203,4 +203,51 @@ public class HtmlSimilarityTest {
     assertFalse("完全重合应成组",
         HtmlSimilarity.cluster(prints, HtmlSimilarity.DEFAULT_THRESHOLD).isEmpty());
   }
+
+  // ══════════════ 停放页/拦截页不能被当成「相似内容」 ══════════════
+
+  /**
+   * 域名过期后跳到停放商的出售页时，多个不同域名拿到的是同一份页面。
+   * 如果不排除，「内容相似」会把它们聚成一组，进而建议用户合并两个无关的失效源。
+   */
+  @Test public void parkingPageIsNotTreatedAsContent() {
+    String parking = "<html><head><title>example.com is for sale</title></head>"
+        + "<body><h1>This domain is for sale</h1>"
+        + "<p>某一个很长的中文句子用来凑够长度</p>"
+        + "<p>第二个很长的中文句子也在这里</p>"
+        + "<p>第三个很长的中文句子同样在这</p></body></html>";
+    assertTrue("停放页不应提取出任何句子，实际: "
+            + HtmlSimilarity.extractSentences(parking),
+        HtmlSimilarity.extractSentences(parking).isEmpty());
+  }
+
+  /** 中文停放文案同样要被排除。 */
+  @Test public void chineseParkingPageIsNotTreatedAsContent() {
+    String parking = "<html><body><h1>此域名可出售</h1>"
+        + "<p>某一个很长的中文句子用来凑够长度</p>"
+        + "<p>第二个很长的中文句子也在这里</p></body></html>";
+    assertTrue(HtmlSimilarity.extractSentences(parking).isEmpty());
+  }
+
+  /** 反诈拦截页也不能被当成内容。 */
+  @Test public void antiFraudBlockPageIsNotTreatedAsContent() {
+    String blocked = "<html><body><h1>该网站已被拦截</h1>"
+        + "<p>国家反诈中心提示您注意资金安全</p>"
+        + "<p>某一个很长的中文句子用来凑够长度</p></body></html>";
+    assertTrue(HtmlSimilarity.extractSentences(blocked).isEmpty());
+  }
+
+  /**
+   * 正常页面里只是提到「域名」等字眼，不能被误判成停放页。
+   *
+   * <p>这条是防止上面的过滤过宽：书源站正常文章里完全可能出现这些词。
+   */
+  @Test public void normalPageMentioningDomainWordsStillWorks() {
+    String normal = "<html><body><h1>第103章 买书不是域名交易</h1>"
+        + "<p>他走进书店买下那本很厚的书</p>"
+        + "<p>窗外下起了很大的雨</p>"
+        + "<p>她决定明天再去一次图书馆</p></body></html>";
+    assertFalse("正常页面应能提取出句子，不能被停放页规则误杀",
+        HtmlSimilarity.extractSentences(normal).isEmpty());
+  }
 }

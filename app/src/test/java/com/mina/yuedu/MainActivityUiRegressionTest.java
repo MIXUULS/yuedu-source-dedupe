@@ -157,6 +157,55 @@ public class MainActivityUiRegressionTest {
     assertTrue("应有分析子菜单", hasAnalyze);
   }
 
+  /**
+   * 字段冲突审计的 UI 入口：应弹出对话框并列出问题类型。
+   *
+   * <p>没有真机也能验证的关键点：
+   * <ul>
+   *   <li>入口方法不崩溃</li>
+   *   <li>无冲突时给「未发现问题」而不是空白弹窗</li>
+   *   <li>有冲突时概览里出现对应类型名</li>
+   * </ul>
+   */
+  @Test
+  public void conflictAudit_reportsCleanAndProblemCases() throws Exception {
+    // 1. 没有去重结果时要给提示，不能崩
+    setObjectField("result", null);
+    invokePrivate("showConflictAudit");
+    // 只提示 toast，不应弹对话框
+    assertTrue("没有结果时不该弹对话框，实际弹了", latestDialog() == null);
+
+    // 2. 正常书源 → 应弹「未发现字段冲突」
+    List<SourceRecord> clean = new ArrayList<>();
+    clean.add(source(0, "正常甲", "https://a.example"));
+    clean.add(source(1, "正常乙", "https://b.example"));
+    setObjectField("result", new DedupeResult(
+        clean.size(), clean, Collections.emptyList(), Collections.emptyList()));
+    invokePrivate("showConflictAudit");
+
+    Dialog cleanDialog = latestDialog();
+    assertNotNull("正常书源也应给出审计结果", cleanDialog);
+    String cleanText = collectText(cleanDialog.getWindow().getDecorView());
+    assertTrue("应说明未发现冲突，实际: " + cleanText,
+        cleanText.contains("未发现") || cleanText.contains("未发现字段冲突"));
+
+    // 3. 有冲突 → 概览里出现类型名
+    ShadowDialog.getShownDialogs().clear();
+    List<SourceRecord> dirty = new ArrayList<>();
+    dirty.add(source(0, "同名站", "https://c.example"));
+    dirty.add(source(1, "同名站", "https://d.example"));   // 同名不同站
+    setObjectField("result", new DedupeResult(
+        dirty.size(), dirty, Collections.emptyList(), Collections.emptyList()));
+    invokePrivate("showConflictAudit");
+
+    Dialog dirtyDialog = latestDialog();
+    assertNotNull("有冲突时应弹对话框", dirtyDialog);
+    String dirtyText = collectText(dirtyDialog.getWindow().getDecorView());
+    assertTrue("概览应出现「同名不同站」，实际: " + dirtyText,
+        dirtyText.contains("同名不同站"));
+    assertTrue("概览应说明后果，实际: " + dirtyText, dirtyText.contains("同名源"));
+  }
+
   private Dialog latestDialog() {
     List<Dialog> dialogs = ShadowDialog.getShownDialogs();
     if (dialogs == null || dialogs.isEmpty()) return null;

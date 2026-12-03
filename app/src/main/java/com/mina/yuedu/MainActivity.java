@@ -1587,6 +1587,107 @@ public class MainActivity extends AppCompatActivity {
     applyCheckSearch(kw.toString().trim());
   }
 
+  /**
+   * 字段冲突审计：去重之后，找出「数据仍然不对劲」的书源。
+   *
+   * <p>去重只解决「同一个站出现多次」。但导入阅读后仍会遇到看着正常却用不了的源，
+   * 原因都不是重复：同名不同站、同站多份规则、规则字段类型写错、完全没有搜索入口。
+   *
+   * <p>这里只出报告，不自动改任何书源——同名多站往往是用户有意保留的。
+   */
+  private void showConflictAudit() {
+    if (result == null || result.getRetained().isEmpty()) {
+      toast("请先去重，再审计字段冲突");
+      return;
+    }
+    final List<SourceRecord> retained = result.getRetained();
+    final SourceConflictAudit.Report report = SourceConflictAudit.audit(retained);
+
+    if (report.isEmpty()) {
+      new MaterialAlertDialogBuilder(this)
+          .setTitle("字段冲突审计")
+          .setMessage("检查了 " + retained.size() + " 条书源，未发现字段冲突。")
+          .setPositiveButton("知道了", null)
+          .show();
+      return;
+    }
+
+    // 概览：按类型列出各有多少条
+    StringBuilder head = new StringBuilder();
+    head.append("检查了 ").append(retained.size()).append(" 条书源，发现 "
+        ).append(report.conflicts.size()).append(" 类问题：\n\n");
+    appendConflictLine(head, report, SourceConflictAudit.Kind.SAME_NAME_DIFFERENT_URL,
+        "同名不同站", "导入后阅读里会出现同名源，分不清哪个能用");
+    appendConflictLine(head, report, SourceConflictAudit.Kind.SAME_URL_DIFFERENT_RULES,
+        "同站多份规则", "同地址有多个规则版本，可能只有一条能用");
+    appendConflictLine(head, report, SourceConflictAudit.Kind.MALFORMED_RULE,
+        "规则字段类型错误", "阅读加载时静默失效");
+    appendConflictLine(head, report, SourceConflictAudit.Kind.NO_SEARCH_ENTRY,
+        "无搜索入口", "导入后搜不到任何书");
+
+    new MaterialAlertDialogBuilder(this)
+        .setTitle("字段冲突审计")
+        .setMessage(head.toString().trim())
+        .setNegativeButton("关闭", null)
+        .setPositiveButton("看明细", (d, w) -> showConflictDetail(report))
+        .show();
+  }
+
+  /** 概览里的一行：标题 + 条数 + 后果说明。条数为 0 时不写。 */
+  private void appendConflictLine(StringBuilder sb, SourceConflictAudit.Report report,
+                                  SourceConflictAudit.Kind kind,
+                                  String title, String consequence) {
+    int n = report.count(kind);
+    if (n <= 0) return;
+    sb.append("· ").append(title).append(" ").append(n).append(" 处\n")
+        .append("    ").append(consequence).append("\n\n");
+  }
+
+  /** 明细列表：每条冲突一行，可点击看涉及的书源。 */
+  private void showConflictDetail(SourceConflictAudit.Report report) {
+    LinearLayout ll = new LinearLayout(this);
+    ll.setOrientation(LinearLayout.VERTICAL);
+    ll.setPadding(dp(8), dp(12), dp(8), dp(4));
+
+    for (SourceConflictAudit.Conflict c : report.conflicts) {
+      ll.addView(sheetButton(kindLabel(c.kind), c.detail, v -> {
+        dismissDialog(ll);
+        showConflictSources(c);
+      }));
+    }
+
+    ScrollView sc = new ScrollView(this);
+    sc.addView(ll);
+    new MaterialAlertDialogBuilder(this)
+        .setTitle("冲突明细（" + report.conflicts.size() + " 处）")
+        .setView(sc)
+        .setNegativeButton("关闭", null)
+        .show();
+  }
+
+  /** 点开某条冲突，列出涉及的书源名与地址。 */
+  private void showConflictSources(SourceConflictAudit.Conflict c) {
+    StringBuilder sb = new StringBuilder();
+    for (String line : c.sourceNames) {
+      sb.append("· ").append(line).append("\n");
+    }
+    new MaterialAlertDialogBuilder(this)
+        .setTitle(kindLabel(c.kind))
+        .setMessage(sb.toString().trim())
+        .setPositiveButton("知道了", null)
+        .show();
+  }
+
+  /** 冲突类型的中文名。 */
+  private String kindLabel(SourceConflictAudit.Kind k) {
+    switch (k) {
+      case SAME_NAME_DIFFERENT_URL: return "同名不同站";
+      case SAME_URL_DIFFERENT_RULES: return "同站多份规则";
+      case MALFORMED_RULE: return "规则字段类型错误";
+      case NO_SEARCH_ENTRY: return "无搜索入口";
+      default: return String.valueOf(k);
+    }
+  }
   /** 校验明细入口：先选状态筛选，再按耗时降序查看。 */
   private void showCheckDetail() {
     List<CheckSourceResult> list = getCheckResultsForDisplay();
@@ -2439,6 +2540,7 @@ public class MainActivity extends AppCompatActivity {
     analyze.add(0, 5, 0, "合并同域校验结果");
     analyze.add(0, 7, 0, "同域优化建议");
     analyze.add(0, 8, 0, "智能优选导出（评分≥70，每域最多 2 个）");
+    analyze.add(0, 11, 0, "字段冲突审计");
 
     pm.setOnMenuItemClickListener(item -> {
       int id = item.getItemId();
@@ -2452,6 +2554,7 @@ public class MainActivity extends AppCompatActivity {
       else if (id == 8) exportSmartQualitySources();
       else if (id == 9) exportDeadSiteSources();
       else if (id == 10) removeDeadSiteSources();
+      else if (id == 11) showConflictAudit();
       return true;
     });
     pm.show();
