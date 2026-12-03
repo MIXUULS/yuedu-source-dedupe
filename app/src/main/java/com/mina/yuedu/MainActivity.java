@@ -62,6 +62,10 @@ public class MainActivity extends AppCompatActivity {
   private List<CheckSourceResult> filteredCheckResults;
   private View cardRunning, cardResult;
   private LinearLayout boxKindExport, rowCheckTiles;
+  /** 导出范围的类型开关容器（可折叠）与摘要。 */
+  private LinearLayout boxKindSwitches;
+  private TextView tvKindExportSummary;
+  private TextView tvKindExportChevron;
   private TextView tvExportPreview;
   private final Map<SourceKind, KindRow> kindRows = new EnumMap<>(SourceKind.class);
   private LinearProgressIndicator progressBar;
@@ -630,6 +634,11 @@ public class MainActivity extends AppCompatActivity {
     tvFailReasons = root.findViewById(R.id.tvFailReasons);
     btnCheckDetail = root.findViewById(R.id.btnCheckDetail);
     boxKindExport = root.findViewById(R.id.boxKindExport);
+    boxKindSwitches = root.findViewById(R.id.boxKindSwitches);
+    tvKindExportSummary = root.findViewById(R.id.tvKindExportSummary);
+    tvKindExportChevron = root.findViewById(R.id.tvKindExportChevron);
+    View kindHeader = root.findViewById(R.id.rowKindExportHeader);
+    if (kindHeader != null) kindHeader.setOnClickListener(v -> toggleKindExport());
     rowCheckTiles = root.findViewById(R.id.rowCheckTiles);
     tvExportPreview = root.findViewById(R.id.tvExportPreview);
     kindRows.clear();
@@ -1540,6 +1549,7 @@ public class MainActivity extends AppCompatActivity {
     row.sw.setOnCheckedChangeListener((b, on) -> {
       checkPrefs().edit().putBoolean("import" + kind.name(), on).apply();
       refreshExportPreview();
+      refreshKindExportSummary();
     });
     kindRows.put(kind, row);
   }
@@ -1842,6 +1852,51 @@ public class MainActivity extends AppCompatActivity {
     }
   }
 
+  /** 展开/收起「导出范围」里的 5 个类型开关。默认收起，只显示一行摘要。 */
+  private void toggleKindExport() {
+    if (boxKindSwitches == null) return;
+    boolean expand = boxKindSwitches.getVisibility() != View.VISIBLE;
+    boxKindSwitches.setVisibility(expand ? View.VISIBLE : View.GONE);
+    if (tvKindExportChevron != null) tvKindExportChevron.setText(expand ? "▾" : "▸");
+  }
+
+  /**
+   * 把「导出了哪些类型」压成一行摘要，收起时也能看到范围和条数。
+   *
+   * 例：{@code 全部类型 · 204 条} / {@code 小说 124 · 漫画 80}
+   */
+  private void refreshKindExportSummary() {
+    if (tvKindExportSummary == null || result == null) return;
+    Map<SourceKind, Integer> totals = SourceKind.counts(result.getRetained());
+    List<String> parts = new ArrayList<>();
+    int all = 0;
+    boolean anyOff = false;
+    for (SourceKind k : SourceKind.values()) {
+      int total = totals.get(k) == null ? 0 : totals.get(k);
+      if (total <= 0) continue;
+      all += total;
+      boolean on = kindSelected(k);
+      if (!on) anyOff = true;
+      if (on) parts.add(k.label + " " + total);
+    }
+    String text;
+    if (!anyOff) {
+      text = "全部类型 · " + all + " 条";
+    } else if (parts.isEmpty()) {
+      text = "未选择任何类型";
+    } else {
+      text = TextKit.join(" · ", parts);
+    }
+    tvKindExportSummary.setText(text);
+  }
+
+  /** 该类型当前是否被勾选导出。找不到开关时按「选中」处理（保守）。 */
+  private boolean kindSelected(SourceKind k) {
+    KindRow row = kindRows.get(k);
+    if (row == null || row.sw == null) return true;
+    return row.sw.isChecked();
+  }
+
   private void renderKindExportSwitches() {
     if (boxKindExport == null) return;
     if (result == null || result.getRetained().isEmpty()) {
@@ -1880,6 +1935,7 @@ public class MainActivity extends AppCompatActivity {
       }
     }
     boxKindExport.setVisibility(any ? View.VISIBLE : View.GONE);
+    refreshKindExportSummary();
     refreshExportPreview();
   }
 
