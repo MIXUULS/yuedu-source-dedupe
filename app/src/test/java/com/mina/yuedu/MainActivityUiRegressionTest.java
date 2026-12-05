@@ -264,6 +264,28 @@ public class MainActivityUiRegressionTest {
     return String.valueOf(value.getText()).trim();
   }
 
+  /**
+   * 清空必须删掉会话文件。
+   *
+   * <p>真机 bug：清空后重启，书源全回来了。原因是 persistSessionAsync 在
+   * 「两批都空」时会早退（不写空文件），所以旧的 session.gz 没被覆盖，
+   * 冷启动恢复又把清空前的数据读了回来。
+   */
+  @Test
+  public void clearAll_deletesSessionFile() throws Exception {
+    java.io.File sessionFile = new java.io.File(
+        ApplicationProvider.getApplicationContext().getFilesDir(), "session.gz");
+    // 伪造一个会话文件，模拟「有旧数据」
+    java.io.FileOutputStream fos = new java.io.FileOutputStream(sessionFile);
+    fos.write(new byte[]{0x1f, (byte) 0x8b, 1, 2, 3});
+    fos.close();
+    assertTrue("前置条件：会话文件应存在", sessionFile.exists());
+
+    invokePrivate("clearAll");
+
+    assertTrue("清空后会话文件必须被删除，否则重启会复活书源", !sessionFile.exists());
+  }
+
   private Dialog latestDialog() {
     List<Dialog> dialogs = ShadowDialog.getShownDialogs();
     if (dialogs == null || dialogs.isEmpty()) return null;

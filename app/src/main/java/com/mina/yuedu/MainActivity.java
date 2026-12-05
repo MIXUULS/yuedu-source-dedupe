@@ -1066,6 +1066,17 @@ public class MainActivity extends AppCompatActivity {
     renderKindExportSwitches();
     refreshExportPreview();
     etUrls.setText(""); tvLocalStatus.setVisibility(View.GONE); cardResult.setVisibility(View.GONE); cardRunning.setVisibility(View.GONE);
+    // 必须删掉会话文件：persistSessionAsync 在「两批都空」时会直接 return（为了不写一堆空文件），
+    // 所以清空之后它不会覆盖旧的 session.gz，重启时冷启动恢复会把清空前的书源全部读回来
+    // ——用户看到的是「点了清空，重启又全回来了」。
+    try {
+      java.io.File sf = sessionFile();
+      if (sf != null && sf.exists() && !sf.delete()) {
+        // 删不掉就退而求其次：写一个空会话，至少别让旧数据复活
+        SessionStore.save(sf, new ArrayList<SourceRecord>(),
+            new ArrayList<CheckSourceResult>(), mode.name());
+      }
+    } catch (Exception ignored) {}
     toast("已清空本地和网络书源");
   }
 
