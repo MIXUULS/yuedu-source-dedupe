@@ -2,7 +2,6 @@ package com.mina.yuedu;
 
 import com.mina.yuedu.check.CheckSourceResult;
 import com.mina.yuedu.core.SourceBuckets;
-import com.mina.yuedu.core.SourceHealthTracker;
 import com.mina.yuedu.model.DedupeResult;
 import com.mina.yuedu.model.InvalidSource;
 
@@ -29,7 +28,6 @@ final class SessionState {
   final List<InvalidSource> extraInvalid = new ArrayList<>();
   final List<String> discovered = new ArrayList<>();
   final List<CheckSourceResult> checkResults = new ArrayList<>();
-  final SourceHealthTracker healthTracker = new SourceHealthTracker();
 
   DedupeResult result;
   int nextOrder;

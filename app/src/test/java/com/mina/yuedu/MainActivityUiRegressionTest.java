@@ -338,6 +338,36 @@ public class MainActivityUiRegressionTest {
         View.GONE, activity.findViewById(R.id.boxOneClickRunning).getVisibility());
   }
 
+  /**
+   * YCK 页「已收集 N 条 → 去重」浮条：收集到 URL 才显示，数量正确。
+   *
+   * <p>优化点：原来在 YCK 里收完书源要手动切回去重页再点解析，
+   * 现在收集到就浮出这条，一键直达。
+   */
+  @Test
+  public void yckCollectBar_showsCountAndHidesWhenEmpty() throws Exception {
+    // 浮条是代码动态创建的，没有 XML id，用反射拿私有字段
+    java.lang.reflect.Field barField = MainActivity.class.getDeclaredField("yckCollectBar");
+    barField.setAccessible(true);
+    android.view.View barView = (android.view.View) barField.get(activity);
+    assertNotNull("YCK 浮条应已创建", barView);
+
+    // 输入框为空 → 隐藏
+    invokePrivate("refreshYckCollectBar");
+    assertEquals("没有收集时应隐藏", android.view.View.GONE, barView.getVisibility());
+
+    // 填入两个 URL → 显示且计数为 2
+    android.widget.EditText et = activity.findViewById(R.id.etUrls);
+    et.setText("https://a.example/x.json\nhttps://b.example/y.json");
+    invokePrivate("refreshYckCollectBar");
+    assertEquals("有收集时应显示", android.view.View.VISIBLE, barView.getVisibility());
+
+    java.lang.reflect.Field textField = MainActivity.class.getDeclaredField("yckCollectText");
+    textField.setAccessible(true);
+    android.widget.TextView tv = (android.widget.TextView) textField.get(activity);
+    assertTrue("应显示已收集 2 条，实际: " + tv.getText(), String.valueOf(tv.getText()).contains("2"));
+  }
+
   private Dialog latestDialog() {
     List<Dialog> dialogs = ShadowDialog.getShownDialogs();
     if (dialogs == null || dialogs.isEmpty()) return null;

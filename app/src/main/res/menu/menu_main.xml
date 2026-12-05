@@ -20,10 +20,6 @@
         android:title="重验失败"
         app:showAsAction="never" />
     <item
-        android:id="@+id/action_health"
-        android:title="书源健康"
-        app:showAsAction="never" />
-    <item
         android:id="@+id/action_report"
         android:title="变更报告"
         app:showAsAction="never" />

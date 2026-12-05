@@ -248,38 +248,6 @@ public class MainActivityBehaviorTest {
 
   // ---------- 粘贴导入 ----------
 
-  /**
-   * 剪贴板里是「地址列表」时要能识别（不再被判成"不是书源 JSON"拒绝）。
-   *
-   * 只验证到"对话框已创建"这一层：项目用的是 androidx.appcompat.app.AlertDialog，
-   * Robolectric 的 ShadowAlertDialog 只跟踪 android.app.AlertDialog，抓不到按钮。
-   * 按钮点击后的填充逻辑由 UrlInputParserTest 覆盖（纯逻辑，已充分测试）。
-   * 这样既守住了"识别分支正确"，又不依赖脆弱的对话框穿透。
-   */
-  @Test public void pasteImport_recognizesUrlList() throws Exception {
-    setClipboard("https://a.com/json\nhttps://b.com/json\nhttps://a.com/json");
-    invokePrivate("pasteImport");
-    assertNotNull("地址列表应被识别并弹出确认对话框，而不是直接拒绝", latestDialog());
-  }
-
-  /** 书源 JSON 同样应弹出确认对话框。 */
-  @Test public void pasteImport_recognizesJson() throws Exception {
-    setClipboard("[{\"bookSourceName\":\"A\",\"bookSourceUrl\":\"https://a.com\"}]");
-    invokePrivate("pasteImport");
-    assertNotNull("JSON 应被识别并弹出确认对话框", latestDialog());
-  }
-
-  /** 既不是 JSON 也不是地址时，不弹任何对话框。 */
-  @Test public void pasteImport_ignoresUnrelatedText() throws Exception {
-    setClipboard("这是一段普通说明文字，没有地址");
-    invokePrivate("pasteImport");
-    assertNull("无关文本不应弹出导入对话框", latestDialog());
-
-    android.widget.EditText et = castField(activity, "etUrls");
-    String text = et.getText() == null ? "" : et.getText().toString();
-    assertTrue("无关文本不应填入输入框，实际: " + text, text.trim().isEmpty());
-  }
-
   // ---------- 去重全流程（重构未改变行为） ----------
 
   /**

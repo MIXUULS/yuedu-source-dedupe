@@ -50,6 +50,9 @@ public class MainActivity extends AppCompatActivity {
   private View dedupePage;
   private WebView yck;
   private TextView yckSiteButton, yckRefreshButton, backgroundTaskChip;
+  /** YCK 页「已收集 N 条 → 去重」浮条：省掉「切回去重页再点解析」这一步。 */
+  private LinearLayout yckCollectBar;
+  private TextView yckCollectText;
   /** YCK 页面加载进度条（叠在 WebView 顶部，不影响布局）。 */
   private LinearProgressIndicator yckLoadingBar;
   private FrameLayout pageContainer;
@@ -152,7 +155,6 @@ public class MainActivity extends AppCompatActivity {
   /** 去重计算串行执行器：连续切换模式/开关时不并发跑多份万级去重（避免 CPU/内存打满）。 */
   private java.util.concurrent.ExecutorService recomputeExecutor;
   private CheckSourceSettings checkSettings = new CheckSourceSettings();
-  private SourceHealthTracker healthTracker = new SourceHealthTracker();
   private String pendingSave, backgroundTaskText = "";
   /** 校验历史：每次校验完成后记录摘要 + 失败/超时书源 URL（供增量重验）。 */
   private final java.util.List<CheckHistoryStore.Entry> checkHistory = new ArrayList<>();
@@ -196,15 +198,13 @@ public class MainActivity extends AppCompatActivity {
     loadCheckHistory();
     loadPendingCheckUrls();
 
-    // 先接管配置变更保留下来的会话数据，再决定是否从磁盘加载健康数据：
-    // 顺序颠倒会让刚校验完的健康记录被旧存档覆盖。
+    // 先接管配置变更保留下来的会话数据。
     SessionState kept = (SessionState) getLastCustomNonConfigurationInstance();
     if (kept != null) {
       buckets = kept.buckets;
       extraInvalid = kept.extraInvalid;
       discovered = kept.discovered;
       checkResults = kept.checkResults;
-      healthTracker = kept.healthTracker;
       result = kept.result;
       orderAssigner.set(kept.nextOrder);
       localFileCount = kept.localFileCount;
@@ -213,8 +213,6 @@ public class MainActivity extends AppCompatActivity {
       backgroundTaskText = kept.backgroundTaskText;
       currentTab = kept.currentTab;
       compareUriA = kept.compareUriA;
-    } else {
-      loadHealthData();
     }
 
     recomputeExecutor = java.util.concurrent.Executors.newSingleThreadExecutor(r -> {
@@ -569,7 +567,6 @@ public class MainActivity extends AppCompatActivity {
     synchronized (extraInvalid) { state.extraInvalid.addAll(extraInvalid); }
     synchronized (discovered) { state.discovered.addAll(discovered); }
     state.checkResults.addAll(checkResults);
-    state.healthTracker.fromJsonList(healthTracker.toJsonList());
     state.result = result;
     state.nextOrder = orderAssigner.peek();
     state.localFileCount = localFileCount;
@@ -590,7 +587,6 @@ public class MainActivity extends AppCompatActivity {
     else if (id == R.id.action_backup) showConfigMenu();
     else if (id == R.id.action_compare) showCompareMenu();
     else if (id == R.id.action_report) showChangeReport();
-    else if (id == R.id.action_health) showHealthDashboard();
     else if (id == R.id.action_about) showAbout();
     else return super.onOptionsItemSelected(item);
     return true;
@@ -1514,9 +1510,6 @@ public class MainActivity extends AppCompatActivity {
           cardRunning.setVisibility(View.GONE);
           switchOnlyUsable.setVisibility(checkResults.isEmpty() ? View.GONE : View.VISIBLE);
           renderCheckStats();
-          // 记录书源健康数据
-          healthTracker.recordBatch(finalTargets, results);
-          saveHealthData();
           persistSessionAsync();
           toast(wasCancelled ? "校验已停止，保留已完成 " + results.size() + " 条" : "校验完成");
           if (onDone != null) onDone.onCheckDone(false);
@@ -2650,6 +2643,71 @@ public class MainActivity extends AppCompatActivity {
     backgroundTaskChip.setVisibility(currentTab == 1 && (state.isFetchRunning() || state.isCheckRunning()) ? View.VISIBLE : View.GONE);
   }
 
+  /**
+   * YCK 页底部的「已收集 N 条 → 去重」浮条。
+   *
+   * <p>解决原来最别扭的一步：在 YCK 里收集完书源链接后，用户必须自己
+   * 切回「去重」Tab、再点「解析网络源」。中间隔了两步，还得记住刚才收了几条。
+   * 现在收集到就浮出来，一键直达去重。
+   *
+   * <p>放在底部但抬高到底部两个圆按钮之上，避免遮挡。
+   */
+  private void addYckCollectBar() {
+    yckCollectBar = new LinearLayout(this);
+    yckCollectBar.setOrientation(LinearLayout.HORIZONTAL);
+    yckCollectBar.setGravity(Gravity.CENTER_VERTICAL);
+    GradientDrawable bg = new GradientDrawable();
+    bg.setColor(ContextCompat.getColor(this, R.color.md_theme_primary_container));
+    bg.setCornerRadius(dp(12));
+    yckCollectBar.setBackground(bg);
+    yckCollectBar.setElevation(dp(8));
+    yckCollectBar.setPadding(dp(14), 0, dp(6), 0);
+
+    yckCollectText = new TextView(this);
+    yckCollectText.setTextColor(ContextCompat.getColor(this, R.color.md_theme_on_surface));
+    yckCollectText.setTextSize(13);
+    LinearLayout.LayoutParams textLp = new LinearLayout.LayoutParams(
+        0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+    yckCollectBar.addView(yckCollectText, textLp);
+
+    TextView go = new TextView(this);
+    go.setText("去重 →");
+    go.setTextColor(Color.WHITE);
+    go.setTextSize(13);
+    go.setGravity(Gravity.CENTER);
+    go.setPadding(dp(14), dp(8), dp(14), dp(8));
+    GradientDrawable goBg = new GradientDrawable();
+    goBg.setColor(ContextCompat.getColor(this, R.color.md_theme_primary));
+    goBg.setCornerRadius(dp(18));
+    go.setBackground(goBg);
+    go.setOnClickListener(v -> {
+      // 直接切到去重页并开始解析，用户不用再自己点一次
+      showDedupe();
+      selectDedupeTab();
+      startParse();
+    });
+    yckCollectBar.addView(go);
+
+    FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
+        FrameLayout.LayoutParams.MATCH_PARENT, dp(44),
+        Gravity.BOTTOM);
+    // 抬高到底部两个圆按钮（高 42 + 底边距 16）之上，避免遮挡
+    lp.setMargins(dp(16), 0, dp(16), dp(70));
+    pageContainer.addView(yckCollectBar, lp);
+    yckCollectBar.setVisibility(View.GONE);
+  }
+
+  /** 按当前输入框里收集到的 URL 数量，刷新 YCK 浮条的文字与显隐。 */
+  private void refreshYckCollectBar() {
+    if (yckCollectBar == null || yckCollectText == null) return;
+    int n = UrlInputParser.parse(etUrls.getText() == null ? null : etUrls.getText().toString()).size();
+    if (n <= 0) {
+      yckCollectBar.setVisibility(View.GONE);
+      return;
+    }
+    yckCollectText.setText("已收集 " + n + " 条书源");
+    yckCollectBar.setVisibility(View.VISIBLE);
+  }
   private void addYckRefreshButton() {
     yckRefreshButton = new TextView(this);
     yckRefreshButton.setText("刷新 ↻");
@@ -2738,6 +2796,7 @@ public class MainActivity extends AppCompatActivity {
         FrameLayout.LayoutParams.MATCH_PARENT, dp(3), Gravity.TOP);
     pageContainer.addView(yckLoadingBar, barLp);
 
+    addYckCollectBar();
     yck.setWebChromeClient(new WebChromeClient() {
       @Override public void onProgressChanged(WebView view, int newProgress) {
         if (state.isDestroyed() || yckLoadingBar == null) return;
@@ -2874,6 +2933,7 @@ public class MainActivity extends AppCompatActivity {
     etUrls.setText(UrlInputParser.format(existing));
     // 光标移到末尾：批量收集几十条后默认停在开头，再手动输入会插到最前面
     etUrls.setSelection(etUrls.getText() == null ? 0 : etUrls.getText().length());
+    refreshYckCollectBar();
     return true;
   }
 
@@ -2914,6 +2974,7 @@ public class MainActivity extends AppCompatActivity {
     yck.requestFocus();
     yck.requestLayout();
     yck.invalidate();
+    refreshYckCollectBar();
     if (!yckLoaded) { yckLoaded = true; yck.loadUrl(yckSite.entryUrl()); }
   }
 
@@ -2955,7 +3016,6 @@ public class MainActivity extends AppCompatActivity {
     export.add(0, 2, 0, "不可用书源");
     export.add(0, 3, 0, "非 HTTP 书源");
     export.add(0, 4, 0, "CSV（可在电脑打开）");
-    export.add(0, 6, 0, "优质源（评分≥70）");
 
     // 区分「站点已死」与「站点在线但规则失效」：
     // 用户要的是「去除无论如何都不能用的网站」——403/404/超时都不算，
@@ -2967,8 +3027,6 @@ public class MainActivity extends AppCompatActivity {
 
     android.view.SubMenu analyze = menu.addSubMenu("分析");
     analyze.add(0, 5, 0, "合并同域校验结果");
-    analyze.add(0, 7, 0, "同域优化建议");
-    analyze.add(0, 8, 0, "智能优选导出（评分≥70，每域最多 2 个）");
     analyze.add(0, 11, 0, "字段冲突审计");
 
     pm.setOnMenuItemClickListener(item -> {
@@ -2978,9 +3036,6 @@ public class MainActivity extends AppCompatActivity {
       else if (id == 3) exportByCategory("非HTTP");
       else if (id == 4) exportCsv();
       else if (id == 5) showMergeDomain();
-      else if (id == 6) exportQualitySources();
-      else if (id == 7) showDomainOptimization();
-      else if (id == 8) exportSmartQualitySources();
       else if (id == 9) exportDeadSiteSources();
       else if (id == 10) removeDeadSiteSources();
       else if (id == 11) showConflictAudit();
@@ -3534,193 +3589,10 @@ public class MainActivity extends AppCompatActivity {
 
 
   /** 书源健康看板：按评分排序，显示建议/统计/可导出优质源。 */
-  private void showHealthDashboard() {
-    java.util.List<SourceHealthTracker.HealthRecord> all = healthTracker.getAll();
-    if (all.isEmpty()) { toast("暂无书源健康数据，请先运行校验"); return; }
-    int total = all.size();
-    int retain = 0, watch = 0, remove = 0;
-    long sumMs = 0;
-    for (SourceHealthTracker.HealthRecord r : all) {
-      String sug = r.suggestion();
-      if ("建议保留".equals(sug)) retain++;
-      else if ("建议删除".equals(sug)) remove++;
-      else watch++;
-      sumMs += r.avgResponseMs();
-    }
-    StringBuilder sb = new StringBuilder();
-    sb.append("书源总数：").append(total).append("\n");
-    sb.append("✅ 建议保留：").append(retain).append("\n");
-    sb.append("👀 建议观察：").append(watch).append("\n");
-    sb.append("❌ 建议删除：").append(remove).append("\n");
-    sb.append("平均响应：").append(total > 0 ? sumMs / total : 0).append("ms\n");
-    sb.append("\n按评分降序（前 30 条）：\n");
-    int shown = Math.min(30, all.size());
-    for (int i = 0; i < shown; i++) {
-      SourceHealthTracker.HealthRecord r = all.get(i);
-      sb.append(String.format(Locale.CHINA, "%.0f分 ", r.score))
-          .append(r.name.isEmpty() ? r.url : r.name).append(" ")
-          .append(r.passRate() > 0 ? String.format(Locale.CHINA, "%.0f%% ", r.passRate() * 100) : "")
-          .append(r.avgResponseMs() + "ms ")
-          .append(r.suggestion()).append("\n");
-    }
-    if (all.size() > shown) sb.append("… 其余 ").append(all.size() - shown).append(" 条略\n");
-
-    ScrollView sv = new ScrollView(this);
-    TextView tv = new TextView(this);
-    tv.setText(sb.toString());
-    tv.setTextSize(13);
-    tv.setTextIsSelectable(true);
-    int p = dp(16);
-    tv.setPadding(p, p, p, p);
-    sv.addView(tv);
-    int maxH = (int) (getResources().getDisplayMetrics().heightPixels * 0.6f);
-    sv.setLayoutParams(new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, maxH));
-    new MaterialAlertDialogBuilder(this)
-        .setTitle("书源健康看板")
-        .setView(sv)
-        .setNegativeButton("导出优质源", (d, w) -> exportQualitySources())
-        .setNeutralButton("健康报告", (d, w) -> showHealthReport())
-        .setPositiveButton("关闭", null)
-        .show();
-  }
-
   /** 导出评分 ≥ 70 的优质书源。 */
-  private void exportQualitySources() {
-    if (result == null) { toast("当前无去重结果，无法导出"); return; }
-    List<SourceRecord> records = new ArrayList<>();
-    java.util.Set<String> healthUrls = new java.util.HashSet<>();
-    for (SourceHealthTracker.HealthRecord hr : healthTracker.getAll()) {
-      if (hr.score >= 70) healthUrls.add(hr.url);
-    }
-    for (SourceRecord s : result.getRetained()) {
-      if (s.getUrl() != null && healthUrls.contains(s.getUrl())) records.add(s);
-    }
-    if (records.isEmpty()) { toast("当前结果中无优质书源（评分≥70）"); return; }
-    saveShareFile(records);
-  }
-
   /** 按评分、速度优先级筛选，并限制每个域名最多保留两个优质源。 */
-  private void exportSmartQualitySources() {
-    List<SourceRecord> records = QualityExportPolicy.select(exportRecords(), healthTracker, 70, 2);
-    if (records.isEmpty()) { toast("暂无评分≥70 的健康书源，请先完成校验"); return; }
-    toast("已智能优选 " + records.size() + " 条书源");
-    saveShareFile(records);
-  }
-
   /** 生成书源健康报告。 */
-  private void showHealthReport() {
-    java.util.List<SourceHealthTracker.HealthRecord> all = healthTracker.getAll();
-    if (all.isEmpty()) { toast("暂无健康数据"); return; }
-    int total = all.size();
-    int retain = 0, watch = 0, remove = 0;
-    for (SourceHealthTracker.HealthRecord r : all) {
-      String sug = r.suggestion();
-      if ("建议保留".equals(sug)) retain++;
-      else if ("建议删除".equals(sug)) remove++;
-      else watch++;
-    }
-    // 按类型统计
-    Map<String, Integer> domainCount = new LinkedHashMap<>();
-    for (SourceHealthTracker.HealthRecord r : all) {
-      String domain;
-      try { domain = new java.net.URL(r.url).getHost(); } catch (Exception e) { domain = r.url; }
-      domainCount.put(domain, domainCount.getOrDefault(domain, 0) + 1);
-    }
-    StringBuilder sb = new StringBuilder();
-    sb.append("=== 书源健康报告 ===\n");
-    sb.append("生成时间：").append(new SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.CHINA).format(new Date())).append("\n\n");
-    sb.append("📊 总体统计\n");
-    sb.append("书源总数：").append(total).append("\n");
-    sb.append("✅ 建议保留：").append(retain).append("（").append(String.format(Locale.CHINA, "%.1f%%", retain * 100.0 / total)).append("）\n");
-    sb.append("👀 建议观察：").append(watch).append("（").append(String.format(Locale.CHINA, "%.1f%%", watch * 100.0 / total)).append("）\n");
-    sb.append("❌ 建议删除：").append(remove).append("（").append(String.format(Locale.CHINA, "%.1f%%", remove * 100.0 / total)).append("）\n\n");
-    sb.append("🏢 域名分布（Top 10）\n");
-    List<Map.Entry<String, Integer>> sorted = new ArrayList<>(domainCount.entrySet());
-    sorted.sort((a, b) -> Integer.compare(b.getValue(), a.getValue()));
-    for (int i = 0; i < Math.min(10, sorted.size()); i++) {
-      sb.append("  ").append(sorted.get(i).getKey()).append(": ").append(sorted.get(i).getValue()).append(" 个\n");
-    }
-    if (sorted.size() > 10) sb.append("  … 其余 ").append(sorted.size() - 10).append(" 个域名\n");
-    sb.append("\n❌ 建议删除的源\n");
-    int removed = 0;
-    for (SourceHealthTracker.HealthRecord r : healthTracker.getSuggestedRemovals()) {
-      if (removed >= 20) { sb.append("  … 其余 ").append(healthTracker.getSuggestedRemovals().size() - 20).append(" 条\n"); break; }
-      removed++;
-      sb.append("  ").append(r.name.isEmpty() ? r.url : r.name).append(" ").append(String.format(Locale.CHINA, "%.0f分", r.score)).append("\n");
-    }
-    if (removed == 0) sb.append("  （无）\n");
-    ScrollView sv = new ScrollView(this);
-    TextView tv = new TextView(this);
-    tv.setText(sb.toString());
-    tv.setTextSize(13);
-    tv.setTextIsSelectable(true);
-    int p = dp(16);
-    tv.setPadding(p, p, p, p);
-    sv.addView(tv);
-    int maxH = (int) (getResources().getDisplayMetrics().heightPixels * 0.6f);
-    sv.setLayoutParams(new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, maxH));
-    new MaterialAlertDialogBuilder(this)
-        .setTitle("书源健康报告")
-        .setView(sv)
-        .setNegativeButton("复制报告", (d, w) -> {
-          ClipboardManager cm = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
-          cm.setPrimaryClip(ClipData.newPlainText("书源健康报告", sb.toString()));
-          toast("报告已复制");
-        })
-        .setPositiveButton("关闭", null)
-        .show();
-  }
-
   /** 同域优化建议：按域名分组，同域内按评分排序，建议保留最快 2 个。 */
-  private void showDomainOptimization() {
-    java.util.List<SourceHealthTracker.HealthRecord> all = healthTracker.getAll();
-    if (all.isEmpty()) { toast("暂无健康数据，请先运行校验"); return; }
-    Map<String, java.util.List<SourceHealthTracker.HealthRecord>> byDomain = new LinkedHashMap<>();
-    for (SourceHealthTracker.HealthRecord r : all) {
-      String domain;
-      try { domain = new java.net.URL(r.url).getHost(); } catch (Exception e) { domain = r.url; }
-      if (domain.startsWith("www.")) domain = domain.substring(4);
-      byDomain.computeIfAbsent(domain, k -> new ArrayList<>()).add(r);
-    }
-    StringBuilder sb = new StringBuilder();
-    sb.append("同域优化建议（每个域名建议保留最快 2 个）：\n\n");
-    int totalSuggest = 0;
-    for (Map.Entry<String, java.util.List<SourceHealthTracker.HealthRecord>> e : byDomain.entrySet()) {
-      if (e.getValue().size() <= 2) continue;
-      java.util.List<SourceHealthTracker.HealthRecord> sorted = new ArrayList<>(e.getValue());
-      Collections.sort(sorted, (a, b) -> Long.compare(a.avgResponseMs(), b.avgResponseMs()));
-      sb.append("🏢 ").append(e.getKey()).append("（共 ").append(e.getValue().size()).append(" 个）\n");
-      for (int i = 0; i < sorted.size(); i++) {
-        SourceHealthTracker.HealthRecord r = sorted.get(i);
-        sb.append(i < 2 ? "  ✅ " : "  ❌ ");
-        sb.append(r.name.isEmpty() ? r.url : r.name);
-        sb.append(" ").append(String.format(Locale.CHINA, "%.0f分", r.score));
-        sb.append(" ").append(r.avgResponseMs()).append("ms");
-        if (i >= 2) sb.append(" ← 建议精简");
-        sb.append("\n");
-      }
-      totalSuggest += e.getValue().size() - 2;
-      sb.append("\n");
-    }
-    if (totalSuggest == 0) { sb.append("所有域名均不超过 2 个源，无需优化。\n"); }
-    sb.append("共建议精简 ").append(totalSuggest).append(" 个书源。").append("\n");
-    ScrollView sv = new ScrollView(this);
-    TextView tv = new TextView(this);
-    tv.setText(sb.toString());
-    tv.setTextSize(13);
-    tv.setTextIsSelectable(true);
-    int p = dp(16);
-    tv.setPadding(p, p, p, p);
-    sv.addView(tv);
-    int maxH = (int) (getResources().getDisplayMetrics().heightPixels * 0.6f);
-    sv.setLayoutParams(new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, maxH));
-    new MaterialAlertDialogBuilder(this)
-        .setTitle("同域优化建议")
-        .setView(sv)
-        .setPositiveButton("关闭", null)
-        .show();
-  }
-
   /** 按分类导出校验结果（可用/不可用/非HTTP）。 */
   private void exportByCategory(String cat) {
     // 先按 URL 建索引再遍历：原来是双层循环（每条书源都扫一遍校验结果），
@@ -3854,7 +3726,7 @@ public class MainActivity extends AppCompatActivity {
     root.addView(title);
     if (records.isEmpty()) {
       TextView hint = new TextView(this);
-      hint.setText("暂无待分享的书源。请先选择 JSON 文件或输入地址解析，也可直接从剪贴板导入已有书源文本。");
+      hint.setText("暂无待分享的书源。请先选择 JSON 文件或输入地址解析。");
       hint.setTextSize(13);
       hint.setPadding(0, 0, 0, dp(8));
       root.addView(hint);
@@ -3867,15 +3739,6 @@ public class MainActivity extends AppCompatActivity {
       if (records.isEmpty()) { toast("暂无书源可分享，请先解析或导入"); return; }
       saveShareFileWithSecretCheck(records, dialog);
     }));
-    root.addView(sheetButton("🔗 生成自用分享链接", v -> {
-      if (records.isEmpty()) { toast("暂无书源可分享，请先解析或导入"); return; }
-      shareSelfLink(records); dialog.dismiss();
-    }));
-    root.addView(sheetButton("▦ 生成二维码", v -> {
-      if (records.isEmpty()) { toast("暂无书源可分享，请先解析或导入"); return; }
-      showQrFor(records); dialog.dismiss();
-    }));
-    root.addView(sheetButton("📥 从剪贴板导入书源", v -> { pasteImport(); dialog.dismiss(); }));
 
     return root;
   }
@@ -4062,143 +3925,7 @@ public class MainActivity extends AppCompatActivity {
     }, "share-save").start();
   }
 
-  /** 生成自用分享链接（本机临时 HTTP 服务，对方可用浏览器/阅读拉取）。 */
-  private void shareSelfLink(final List<SourceRecord> records) {
-    new Thread(() -> {
-      final String json = exportJson(records);
-      runOnUiThread(() -> {
-        if (state.isDestroyed()) return;
-        if (json == null) { toast("生成失败"); return; }
-        try {
-          String url = ReaderImportService.prepare(this, json, 30L * 60L * 1000L);
-          ClipboardManager cm = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
-          cm.setPrimaryClip(ClipData.newPlainText("自用分享链接", url));
-          showLinkDialog(url);
-        } catch (Exception e) {
-          ReaderImportService.cancel(this);
-          toast("生成分享链接失败：" + (e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage()));
-        }
-      });
-    }, "share-link").start();
-  }
-
-  /** 展示自用分享链接：复制 / 生成二维码。 */
-  private void showLinkDialog(String url) {
-    final String link = url;
-    new MaterialAlertDialogBuilder(this)
-        .setTitle("自用分享链接（本机短时有效）")
-        .setMessage(link + "\n\n对方可在浏览器或阅读的「从URL导入」中打开。链接仅在本机生成后的 30 分钟内有效。")
-        .setItems(new String[]{"复制链接", "生成二维码", "关闭"}, (d, w) -> {
-          if (w == 0) {
-            ClipboardManager cm = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
-            cm.setPrimaryClip(ClipData.newPlainText("自用分享链接", link));
-            toast("链接已复制");
-          } else if (w == 1) {
-            showQrImage(link, "书源分享链接");
-          }
-        })
-        .show();
-  }
-
-  /** 生成二维码弹窗：内容为分享内容（若过长则提示改用文件/文本）。 */
-  private void showQrFor(final List<SourceRecord> records) {
-    // 书源数组往往超出二维码容量（约 3KB），二维码放自用分享链接（短 URL）最实用。
-    new Thread(() -> {
-      final String json = exportJson(records);
-      runOnUiThread(() -> {
-        if (state.isDestroyed()) return;
-        if (json == null) { toast("生成失败"); return; }
-        if (json.length() > 2000) {
-          toast("书源内容较大，二维码无法完整承载，请改用「复制文本」或「保存文件」");
-          return;
-        }
-        showQrImage(json, "书源分享二维码");
-      });
-    }, "share-qr").start();
-  }
-
-  /** 用 ZXing 生成二维码并弹窗展示。 */
-  private void showQrImage(String content, String title) {
-    try {
-      java.util.Map<com.google.zxing.EncodeHintType, Object> hints = new HashMap<>();
-      hints.put(com.google.zxing.EncodeHintType.MARGIN, 1);
-      hints.put(com.google.zxing.EncodeHintType.CHARACTER_SET, "UTF-8");
-      com.google.zxing.common.BitMatrix matrix = new com.google.zxing.qrcode.QRCodeWriter()
-          .encode(content, com.google.zxing.BarcodeFormat.QR_CODE, 720, 720, hints);
-      int w = matrix.getWidth(), h = matrix.getHeight();
-      int[] pixels = new int[w * h];
-      for (int y = 0; y < h; y++) {
-        int off = y * w;
-        for (int x = 0; x < w; x++) pixels[off + x] = matrix.get(x, y) ? 0xFF000000 : 0xFFFFFFFF;
-      }
-      android.graphics.Bitmap bmp = android.graphics.Bitmap.createBitmap(w, h, android.graphics.Bitmap.Config.RGB_565);
-      bmp.setPixels(pixels, 0, w, 0, 0, w, h);
-      android.widget.ImageView iv = new android.widget.ImageView(this);
-      iv.setImageBitmap(bmp);
-      int pad = dp(16);
-      iv.setPadding(pad * 6, pad * 3, pad * 6, 0);
-      new MaterialAlertDialogBuilder(this)
-          .setTitle(title)
-          .setView(iv)
-          .setNegativeButton("复制内容", (d, ww) -> {
-            ClipboardManager cm = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
-            cm.setPrimaryClip(ClipData.newPlainText(title, content));
-            toast("内容已复制");
-          })
-          .setPositiveButton("关闭", null)
-          .show();
-    } catch (Exception e) {
-      toast("生成二维码失败：" + (e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage()));
-    }
-  }
-
   /** 从剪贴板导入书源文本：读取 → 解析 → 合并到去重结果。 */
-  private void pasteImport() {
-    ClipboardManager cm = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
-    if (cm == null || cm.getPrimaryClip() == null || cm.getPrimaryClip().getItemCount() == 0) {
-      toast("剪贴板为空"); return;
-    }
-    CharSequence clip = cm.getPrimaryClip().getItemAt(0).getText();
-    if (clip == null || clip.toString().trim().isEmpty()) { toast("剪贴板中没有文本内容"); return; }
-    final String text = clip.toString().trim();
-    // 剪贴板里可能有两种东西：书源 JSON，或一串待解析的 JSON 地址。
-    // 原来只认 JSON，粘贴地址列表会被判成"不是书源 JSON"直接拒绝。
-    final boolean looksJson = text.startsWith("[") || text.startsWith("{");
-    final List<String> urls = looksJson ? new ArrayList<String>() : UrlInputParser.extractUrls(text);
-    final String hint = text.length() > 120 ? text.substring(0, 120) + "…" : text;
-
-    if (!looksJson && urls.isEmpty()) { toast("剪贴板里没有可识别的书源 JSON 或地址"); return; }
-
-    String message = looksJson
-        ? "将剪贴板内容解析为书源并入去重流程：\n\n" + hint + "\n\n确认吗？"
-        : "将把剪贴板中的 " + urls.size() + " 个地址填入地址栏：\n\n" + hint + "\n\n确认吗？";
-
-    new MaterialAlertDialogBuilder(this)
-        .setTitle("从剪贴板导入书源")
-        .setMessage(message)
-        .setPositiveButton("导入", (d, w) -> {
-          if (!looksJson) {
-            // 地址列表：合并进输入框（保序去重），再走正常的网络解析流程
-            List<String> merged = UrlInputParser.merge(getUrls(), urls);
-            etUrls.setText(UrlInputParser.format(merged));
-            etUrls.setSelection(etUrls.getText() == null ? 0 : etUrls.getText().length());
-            toast("已添加 " + urls.size() + " 个地址，点「解析网络源」开始");
-            return;
-          }
-          new Thread(() -> {
-            final SourceParser.ParseResult p = SourceParser.parseArray(text, 0);
-            runOnUiThread(() -> {
-              if (state.isDestroyed()) return;
-              if (p.getRecords().isEmpty()) { toast("未解析到有效书源：" + (p.getInvalid().isEmpty() ? "" : p.getInvalid().get(0).getDetail())); return; }
-              commitLocal("剪贴板", p);
-              toast("已从剪贴板导入 " + p.getRecords().size() + " 条书源");
-            });
-          }, "paste-import").start();
-        })
-        .setNegativeButton("取消", null)
-        .show();
-  }
-
   // ============= 新增：配置 一键备份 / 还原 =============
 
   private void showConfigMenu() {
@@ -4435,42 +4162,6 @@ public class MainActivity extends AppCompatActivity {
 
   private void persistCheckHistory() {
     checkPrefs().edit().putString("checkHistory", CheckHistoryStore.toJson(checkHistory)).apply();
-  }
-
-  private void loadHealthData() {
-    final String raw = checkPrefs().getString("sourceHealth", "");
-    if (raw == null || raw.isEmpty()) return;
-    // 与 saveHealthData 对称：这份 JSON 可能十几 MB，在主线程解析会让冷启动明显卡顿。
-    // 后台解析完再换进 tracker；这期间读到的仍是空数据，只影响健康看板这个辅助功能。
-    new Thread(() -> {
-      try {
-        Object root = MiniJson.parse(raw);
-        if (!(root instanceof java.util.List)) return;
-        final SourceHealthTracker loaded = new SourceHealthTracker();
-        loaded.fromJsonList((java.util.List<Object>) root);
-        runOnUiThread(() -> {
-          if (state.isDestroyed()) return;
-          // 配置变更已接管旧实例数据时不能被磁盘旧档覆盖
-          if (!healthTracker.getAll().isEmpty()) return;
-          healthTracker = loaded;
-        });
-      } catch (Exception ignored) {}
-    }, "health-load").start();
-  }
-
-  private void saveHealthData() {
-    // 健康数据是「每源 × 最多 20 条历史」，万级书源时 JSON 可达十几 MB。
-    // 之前直接在 UI 线程序列化，校验一结束就卡住（Android 会把 Input dispatching 判成 ANR）。
-    // 改成后台线程序列化 + apply() 异步落盘；先拷一份快照，避免后台序列化时被下一轮校验改动。
-    final List<Object> snapshot = healthTracker.toJsonList();
-    new Thread(() -> {
-      try {
-        String json = MiniJson.stringify(snapshot);
-        checkPrefs().edit().putString("sourceHealth", json).apply();
-      } catch (Exception ignored) {
-        // 健康数据属于辅助信息，写失败不影响主流程
-      }
-    }, "health-save").start();
   }
 
   /** 展示校验历史：弹窗列出历次记录，可查看详情 / 一键重验该次失败源。 */
