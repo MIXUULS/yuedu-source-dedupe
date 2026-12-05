@@ -146,4 +146,44 @@ public class ResultPrunerTest {
     assertEquals("null URL 的书源应被保留", 1, p.result.getRetained().size());
     assertEquals(0, p.removedCount);
   }
+  // ══════════════ 返回的 checkResults 必须是可修改的 ══════════════
+
+  /**
+   * 真机崩溃回归：Pruned.checkResults 曾经是 Collections.unmodifiableList，
+   * 而 MainActivity 把它直接接管为界面状态，后续会 clear()/add()。
+   * 结果：清理过一次之后再点「清空」或「重新解析」就抛
+   * UnsupportedOperationException 把应用崩掉。
+   *
+   * <p>这个测试直接断言「能 clear」，锁死修复。
+   */
+  @Test public void checkResultsAreMutable() {
+    com.mina.yuedu.model.SourceRecord s = source(0, "甲", "https://a.com");
+    java.util.List<CheckSourceResult> checks = new java.util.ArrayList<>();
+    checks.add(new CheckSourceResult(s, CheckSourceResult.Status.SUCCESS,
+        java.util.Collections.<String>emptyList(), "ok", 100L));
+
+    DedupeResult result = new DedupeResult(1,
+        java.util.Collections.singletonList(s),
+        java.util.Collections.<com.mina.yuedu.model.DuplicateGroup>emptyList(),
+        java.util.Collections.<com.mina.yuedu.model.InvalidSource>emptyList());
+
+    ResultPruner.Pruned p = ResultPruner.prune(result, checks, new HashSet<String>());
+
+    // 这一句就是真机上的崩溃点
+    p.checkResults.clear();
+    assertTrue("clear 之后应为空", p.checkResults.isEmpty());
+
+    // 还要能继续 add，因为界面会往里写
+    p.checkResults.add(new CheckSourceResult(s, CheckSourceResult.Status.FAILED,
+        java.util.Collections.<String>emptyList(), "fail", 50L));
+    assertEquals(1, p.checkResults.size());
+  }
+
+  /** result 为 null 时返回的列表同样要可修改。 */
+  @Test public void nullResultCheckResultsAreMutable() {
+    ResultPruner.Pruned p = ResultPruner.prune(null, null, null);
+    p.checkResults.clear();
+    p.checkResults.add(null);
+    assertEquals(1, p.checkResults.size());
+  }
 }

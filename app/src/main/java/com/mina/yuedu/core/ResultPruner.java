@@ -30,7 +30,12 @@ public final class ResultPruner {
 
     Pruned(DedupeResult result, List<CheckSourceResult> checkResults, int removedCount) {
       this.result = result;
-      this.checkResults = Collections.unmodifiableList(checkResults);
+      // 必须返回「可修改」的副本，不能包 unmodifiableList。
+      // 调用方（MainActivity）会把这个列表直接接管为界面状态，后续还要 clear()/add()：
+      // 包成不可修改的话，清理过一次之后只要再点「清空」或「重新解析」就会
+      // 抛 UnsupportedOperationException 把应用崩掉（真机上踩过，堆栈在
+      // Collections$UnmodifiableCollection.clear）。
+      this.checkResults = new ArrayList<>(checkResults);
       this.removedCount = removedCount;
     }
   }

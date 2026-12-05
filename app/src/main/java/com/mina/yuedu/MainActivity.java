@@ -570,6 +570,7 @@ public class MainActivity extends AppCompatActivity {
     if (id == R.id.action_history) showCheckHistory();
     else if (id == R.id.action_recheck) recheckFailedSources();
     else if (id == R.id.action_preset) showDedupePresetMenu();
+    else if (id == R.id.action_restore_snapshot) showRestoreSnapshots();
     else if (id == R.id.action_backup) showConfigMenu();
     else if (id == R.id.action_compare) showCompareMenu();
     else if (id == R.id.action_report) showChangeReport();
@@ -1799,9 +1800,12 @@ public class MainActivity extends AppCompatActivity {
         for (SourceRecord s : snap.network) maxOrder = Math.max(maxOrder, s.getOrder() + 1);
         orderAssigner.set(maxOrder);
 
-        // 校验结果与旧书源绑定了，恢复后必须清空——留着会显示对不上的统计
-        checkResults.clear();
-        extraInvalid.clear();
+        // 校验结果与旧书源绑定了，恢复后必须清空——留着会显示对不上的统计。
+        // 这里必须「重新赋值」而不是 clear()：ResultPruner 返回的是
+        // Collections.unmodifiableList，直接 clear() 会抛 UnsupportedOperationException
+        // 把整个应用崩掉（真机上踩过）。
+        checkResults = new ArrayList<>();
+        extraInvalid = new ArrayList<>();
 
         // 同步算一次去重并刷新界面（不走异步 recompute，避免代际守卫把结果作废）
         final List<SourceRecord> all;
@@ -2026,16 +2030,35 @@ public class MainActivity extends AppCompatActivity {
     saveCleanSnapshot("批量删除书源");
     synchronized (buckets) { buckets.removeByUrls(urls); }
     // 同步刷新统计卡片：否则删完书源后"有效/重复"数字还停留在删除前
-    setStatValue(R.id.tileKept, result.getRetained().size());
-    setStatValue(R.id.tileDup, result.getDuplicateCount());
+    refreshDedupeStats();
     refreshCheckSearchFilter();
     renderCheckStats();
     renderKindExportSwitches();
     refreshExportPreview();
+    // 清理结果必须落盘：否则重启后会话恢复会把刚删的源全部读回来（用户以为清理没生效）
+    persistSessionAsync();
     toast("已移除 " + pruned.removedCount + " 条书源");
     return pruned.removedCount;
   }
 
+  /**
+   * 清理/删除后统一刷新去重统计卡片。
+   *
+   * <p>踩过的坑：移除站点已死的源之后，校验统计刷新了（可用/失败/超时变了），
+   * 但顶部「有效 204」还停留在删除前 —— 两个数字自相矛盾，用户会以为清理没生效。
+   * 凡是改动 result 的地方都必须调用这个，别只刷一部分。
+   */
+  private void refreshDedupeStats() {
+    if (result == null) return;
+    setStatValue(R.id.tileOriginal, result.getOriginalCount());
+    setStatValue(R.id.tileDup, result.getDuplicateCount());
+    setStatValue(R.id.tileKept, result.getRetained().size());
+    setStatValue(R.id.tileBad, result.getInvalid().size());
+    tvStats.setText(ResultSummary.format(mode, buckets.localCount(),
+        buckets.networkCount(), result, partial));
+    btnImport.setEnabled(!result.getRetained().isEmpty());
+    btnSave.setEnabled(!result.getRetained().isEmpty());
+  }
   private void setStatValue(int tileId, int number) {
     View tile = findViewById(tileId);
     if (tile == null) return;
@@ -3208,6 +3231,7 @@ public class MainActivity extends AppCompatActivity {
           renderCheckStats();
           refreshExportPreview();
           if (result != null) recompute(partial);
+          persistSessionAsync();
           toast("已移除 " + removeUrls.size() + " 条重定向冗余");
         })
         .show();
@@ -3244,9 +3268,11 @@ public class MainActivity extends AppCompatActivity {
           synchronized (buckets) { buckets.removeByUrls(deadUrls); }
           checkResults = pruned.checkResults;
           if (pruned.result != null) result = pruned.result;
+          refreshDedupeStats();
           refreshCheckSearchFilter();
           renderCheckStats();
           refreshExportPreview();
+          persistSessionAsync();
           // 剩余数取校验结果实际条数：没跑过去重时 result 为 null，不能拿它算
           int left = checkResults.size();
           toast("已移除 " + dead + " 条站点已死的源，剩余 " + left + " 条校验记录");

@@ -228,6 +228,42 @@ public class MainActivityUiRegressionTest {
         text.contains("还没有清理快照"));
   }
 
+  /**
+   * 清理后统计必须同步刷新。
+   *
+   * <p>踩过的真机 bug：移除站点已死的源之后，校验统计更新了，
+   * 但顶部「有效」还显示删除前的数字，两个数字自相矛盾，
+   * 用户会以为清理没生效。这个测试锁住 refreshDedupeStats 的行为。
+   */
+  @Test
+  public void refreshDedupeStats_updatesAllTiles() throws Exception {
+    // 造 3 条，删掉 2 条：tileKept 应变成 1
+    List<SourceRecord> all = new ArrayList<>();
+    all.add(source(0, "留甲", "https://a.example"));
+    all.add(source(1, "删乙", "https://b.example"));
+    all.add(source(2, "删丙", "https://c.example"));
+
+    List<SourceRecord> kept = new ArrayList<>();
+    kept.add(all.get(0));
+    setObjectField("result", new DedupeResult(
+        all.size(), kept, Collections.emptyList(), Collections.emptyList()));
+
+    invokePrivate("refreshDedupeStats");
+
+    assertEquals("有效数应反映 retained 大小", "1", statText(R.id.tileKept));
+    assertEquals("原始数应保持 3", "3", statText(R.id.tileOriginal));
+    assertEquals("重复数应为 0", "0", statText(R.id.tileDup));
+  }
+
+  /** 读某个统计 tile 上的数字文本。 */
+  private String statText(int tileId) {
+    View tile = activity.findViewById(tileId);
+    assertNotNull("找不到统计卡片", tile);
+    TextView value = tile.findViewById(R.id.tvStatValue);
+    assertNotNull("统计卡片里没有 tvStatValue", value);
+    return String.valueOf(value.getText()).trim();
+  }
+
   private Dialog latestDialog() {
     List<Dialog> dialogs = ShadowDialog.getShownDialogs();
     if (dialogs == null || dialogs.isEmpty()) return null;

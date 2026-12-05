@@ -35,6 +35,13 @@
         android:id="@+id/action_preset"
         android:title="去重预设"
         app:showAsAction="never" />
+    <!-- 撤销清理放这里而不是只在导出菜单里：
+         导出按钮只在有校验结果时可见，清空/出问题时恰好是用户最需要撤销的时候，
+         那时导出菜单反而不可达。所以必须有一个「任何时候都点得到」的入口。 -->
+    <item
+        android:id="@+id/action_restore_snapshot"
+        android:title="撤销清理"
+        app:showAsAction="never" />
     <item
         android:id="@+id/action_backup"
         android:title="设置备份"
