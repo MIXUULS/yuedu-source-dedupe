@@ -9,7 +9,7 @@
   <a href="https://github.com/MIXUULS/yuedu-source-dedupe/releases/latest"><img src="https://img.shields.io/github/v/release/MIXUULS/yuedu-source-dedupe?style=flat-square&color=blue" alt="版本"></a>
   <a href="https://github.com/MIXUULS/yuedu-source-dedupe/releases"><img src="https://img.shields.io/badge/Android-7.0%2B-34A853?style=flat-square" alt="Android"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-green?style=flat-square" alt="License"></a>
-  <a href="https://github.com/MIXUULS/yuedu-source-dedupe/releases"><img src="https://img.shields.io/badge/APK-2MB-brightgreen?style=flat-square" alt="APK"></a>
+  <a href="https://github.com/MIXUULS/yuedu-source-dedupe/releases"><img src="https://img.shields.io/badge/APK-1.95MB-brightgreen?style=flat-square" alt="APK"></a>
 </p>
 
 <p align="center">
@@ -177,7 +177,7 @@ txtshuku.info  ← liudatxt.net / txtshuku.org / liudatxt.la / liudatxt.com
 | | |
 |---|---|
 | 当前版本 | **v3.7.7** (versionCode 317) |
-| 安装包 | ~2 MB（R8 压缩 + 正式签名） |
+| 安装包 | ~1.95 MB（R8 压缩 + 正式签名） |
 | 系统要求 | Android 7.0+ (minSdk 24) |
 | 对比上游 | 上游 v3.0.5 约 6.8 MB |
 
@@ -206,7 +206,7 @@ releaseKeyAlias=yuedu
 **测试**：
 
 ```bash
-./gradlew testDebugUnitTest    # 499 项单元测试
+./gradlew testDebugUnitTest    # 798 项单元测试
 ./gradlew lintDebug            # Lint 检查
 ```
 </details>
