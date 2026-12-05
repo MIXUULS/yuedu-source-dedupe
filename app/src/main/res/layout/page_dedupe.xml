@@ -15,6 +15,143 @@
         android:paddingEnd="16dp"
         android:paddingBottom="16dp">
 
+        <!-- ═══ 卡片 0：一键处理（傻瓜模式） ═══
+             给「只想把书源清理干净」的用户：一个按钮跑完 去重→查死站→出结论，
+             不需要理解模式、步骤、规则这些概念。
+             高级功能全部保留在下面，需要用的人自然会展开。 -->
+        <com.google.android.material.card.MaterialCardView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            app:cardElevation="2dp"
+            app:cardUseCompatPadding="true"
+            app:strokeColor="@color/md_theme_primary"
+            app:strokeWidth="1dp">
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical"
+                android:padding="16dp">
+
+                <!-- 空闲态 -->
+                <LinearLayout
+                    android:id="@+id/boxOneClickIdle"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="vertical">
+
+                    <TextView
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:text="一键处理"
+                        android:textColor="@color/md_theme_on_surface"
+                        android:textSize="17sp"
+                        android:textStyle="bold" />
+
+                    <TextView
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="4dp"
+                        android:alpha="0.7"
+                        android:lineSpacingExtra="3dp"
+                        android:text="导入后点一下就行：自动去重 → 检查哪些站真的没了 → 告诉你该保留多少条。不需要先懂模式和步骤。"
+                        android:textColor="@color/md_theme_on_surface"
+                        android:textSize="13sp" />
+
+                    <com.google.android.material.button.MaterialButton
+                        android:id="@+id/btnOneClick"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="12dp"
+                        android:text="开始一键处理" />
+                </LinearLayout>
+
+                <!-- 运行态 -->
+                <LinearLayout
+                    android:id="@+id/boxOneClickRunning"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="vertical"
+                    android:visibility="gone">
+
+                    <TextView
+                        android:id="@+id/tvOneClickStage"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:text="正在处理…"
+                        android:textColor="@color/md_theme_on_surface"
+                        android:textSize="15sp"
+                        android:textStyle="bold" />
+
+                    <com.google.android.material.progressindicator.LinearProgressIndicator
+                        android:id="@+id/pbOneClick"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="10dp"
+                        android:indeterminate="false"
+                        app:trackThickness="6dp" />
+
+                    <TextView
+                        android:id="@+id/tvOneClickDetail"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="8dp"
+                        android:alpha="0.7"
+                        android:textColor="@color/md_theme_on_surface"
+                        android:textSize="13sp" />
+
+                    <com.google.android.material.button.MaterialButton
+                        android:id="@+id/btnOneClickCancel"
+                        style="@style/Widget.Material3.Button.TextButton"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_gravity="end"
+                        android:layout_marginTop="4dp"
+                        android:text="取消" />
+                </LinearLayout>
+
+                <!-- 结果态 -->
+                <LinearLayout
+                    android:id="@+id/boxOneClickResult"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="vertical"
+                    android:visibility="gone">
+
+                    <TextView
+                        android:id="@+id/tvOneClickSummary"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:lineSpacingExtra="4dp"
+                        android:textColor="@color/md_theme_on_surface"
+                        android:textSize="14sp" />
+
+                    <com.google.android.material.button.MaterialButton
+                        android:id="@+id/btnOneClickExport"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="14dp"
+                        android:text="导出保留的书源" />
+
+                    <com.google.android.material.button.MaterialButton
+                        android:id="@+id/btnOneClickInspect"
+                        style="@style/Widget.Material3.Button.OutlinedButton"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="8dp"
+                        android:text="看看删掉的是哪些" />
+
+                    <com.google.android.material.button.MaterialButton
+                        android:id="@+id/btnOneClickAgain"
+                        style="@style/Widget.Material3.Button.TextButton"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_gravity="center_horizontal"
+                        android:layout_marginTop="4dp"
+                        android:text="重新处理" />
+                </LinearLayout>
+            </LinearLayout>
+        </com.google.android.material.card.MaterialCardView>
         <!-- ═══ 卡片 1：导入书源 ═══ -->
         <com.google.android.material.card.MaterialCardView
             android:layout_width="match_parent"

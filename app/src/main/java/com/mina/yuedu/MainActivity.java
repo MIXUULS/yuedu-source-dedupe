@@ -72,6 +72,22 @@ public class MainActivity extends AppCompatActivity {
   private final Map<SourceKind, KindRow> kindRows = new EnumMap<>(SourceKind.class);
   /** 清理撤销快照存储（filesDir/clean_snapshots）。 */
   private CleanSnapshotStore snapshotStore;
+
+  // ═══ 一键处理（傻瓜模式）═══
+  private LinearLayout boxOneClickIdle, boxOneClickRunning, boxOneClickResult;
+  private TextView tvOneClickStage, tvOneClickDetail, tvOneClickSummary;
+  private LinearProgressIndicator pbOneClick;
+  private MaterialButton btnOneClick, btnOneClickCancel, btnOneClickExport, btnOneClickInspect, btnOneClickAgain;
+  /** 一键处理是否正在进行（防止重复启动，也用于回调里判断该不该刷新界面）。 */
+  private boolean oneClickActive;
+  /** 一键处理最近一次的结果快照，供「导出保留的」「看看删掉的」两个按钮用。 */
+  private List<SourceRecord> oneClickKeep = new ArrayList<>();
+  private List<CheckSourceResult> oneClickDead = new ArrayList<>();
+  private UsabilityBuckets oneClickBuckets;
+
+  /** 校验完成回调；interrupted=true 表示被更新的一轮任务顶掉了（结果已作废，不该展示）。 */
+  private interface CheckDone { void onCheckDone(boolean interrupted); }
+
   private LinearProgressIndicator progressBar;
   private MaterialSwitch switchCleanNames, switchOnlyUsable, switchCleanLogin, switchDeleteCaptcha;
   private MaterialButtonToggleGroup modeGroup;
@@ -722,6 +738,7 @@ public class MainActivity extends AppCompatActivity {
       if (result != null) recompute(partial);
     });
     btnParse.setOnClickListener(v -> startParse());
+    bindOneClick(root);
     if (btnMoreChecks != null) btnMoreChecks.setOnClickListener(v -> showMoreChecksMenu());
     View settingsHeader = root.findViewById(R.id.rowSettingsHeader);
     if (settingsHeader != null) settingsHeader.setOnClickListener(v -> toggleSettings());
@@ -1020,6 +1037,7 @@ public class MainActivity extends AppCompatActivity {
 
   private void setTaskRunning(boolean running) {
     btnParse.setEnabled(!running);
+    if (btnOneClick != null) btnOneClick.setEnabled(!running);
     if (btnMoreChecks != null) btnMoreChecks.setEnabled(!running);
     btnCheck.setEnabled(!running);
     btnImport.setEnabled(!running && result != null && !result.getRetained().isEmpty());
@@ -1415,10 +1433,19 @@ public class MainActivity extends AppCompatActivity {
   }
 
   private void runCheck(CheckSourceSettings settings) {
-    runCheck(settings, result == null ? new ArrayList<>() : new ArrayList<>(result.getRetained()));
+    runCheck(settings, result == null ? new ArrayList<>() : new ArrayList<>(result.getRetained()), null);
   }
 
   private void runCheck(CheckSourceSettings settings, java.util.List<SourceRecord> targetList) {
+    runCheck(settings, targetList, null);
+  }
+
+  /**
+   * @param onDone 校验结束回调（可空）。一键处理靠它在收尾时刷新结果卡。
+   *               代际守卫判定本轮已作废时以 interrupted=true 回调，
+   *               让调用方把界面退回空闲态，避免永远停在「处理中」。
+   */
+  private void runCheck(CheckSourceSettings settings, java.util.List<SourceRecord> targetList, CheckDone onDone) {
     // 运行守卫：解析/校验进行中时，右上角菜单的重验入口仍可点到这里，放行会并发启动第二个引擎
     if (state.isFetchRunning() || state.isCheckRunning()) { toast("已有任务在运行，请先停止再发起校验"); return; }
     List<SourceRecord> targets = new ArrayList<>(targetList);
@@ -1451,6 +1478,11 @@ public class MainActivity extends AppCompatActivity {
           tvProgress.setText("正在校验书源 " + done + " / " + total);
           tvStatus.setText(currentName == null ? "" : currentName);
           updateBackgroundTask("后台校验 " + done + " / " + total);
+          if (oneClickActive) {
+            tvOneClickStage.setText("正在检查站点能不能连上…");
+            tvOneClickDetail.setText(done + " / " + total + (currentName == null ? "" : "  · " + currentName));
+            pbOneClick.setProgressCompat(done * 100 / Math.max(1, total), true);
+          }
         });
       }
       @Override public void onItem(CheckSourceResult r) {}
@@ -1458,7 +1490,8 @@ public class MainActivity extends AppCompatActivity {
         runOnUiThread(() -> {
           // 代际守卫：清空、重新解析或发起新一轮校验之后，旧引擎的收尾不能再写结果，
           // 否则会把上一批的 checkResults / 历史 / 健康数据盖回来，并提前解禁按钮。
-          if (state.isDestroyed() || gen != state.checkGeneration()) return;
+          if (state.isDestroyed()) return;
+          if (gen != state.checkGeneration()) { if (onDone != null) onDone.onCheckDone(true); return; }
           boolean wasCancelled = state.isCheckCancelRequested() || engine.isCancelled();
           checkResults = results;
           refreshCheckSearchFilter();
@@ -1486,6 +1519,7 @@ public class MainActivity extends AppCompatActivity {
           saveHealthData();
           persistSessionAsync();
           toast(wasCancelled ? "校验已停止，保留已完成 " + results.size() + " 条" : "校验完成");
+          if (onDone != null) onDone.onCheckDone(false);
           // 识别「失败是不是网络环境（代理/VPN）造成的」——
           // 实测同一批书源开代理后可用数从 857 掉到 626，用户会误以为是书源变差。
           EnvironmentSuspicion.Verdict env = EnvironmentSuspicion.analyze(checkResults);
@@ -1502,6 +1536,213 @@ public class MainActivity extends AppCompatActivity {
         });
       }
     }), "source-check").start();
+  }
+
+  // ═══════════════ 一键处理（傻瓜模式） ═══════════════
+
+  /**
+   * 绑定「一键处理」卡片。
+   *
+   * <p>这张卡片存在的理由：下面的高级功能（模式、检测步骤、导出范围）对
+   * 「我只想把书源清理干净」的用户是纯噪音。他们不需要理解这些概念，
+   * 只需要一个按钮和一句人话结论。
+   */
+  private void bindOneClick(View root) {
+    boxOneClickIdle = root.findViewById(R.id.boxOneClickIdle);
+    boxOneClickRunning = root.findViewById(R.id.boxOneClickRunning);
+    boxOneClickResult = root.findViewById(R.id.boxOneClickResult);
+    tvOneClickStage = root.findViewById(R.id.tvOneClickStage);
+    tvOneClickDetail = root.findViewById(R.id.tvOneClickDetail);
+    tvOneClickSummary = root.findViewById(R.id.tvOneClickSummary);
+    pbOneClick = root.findViewById(R.id.pbOneClick);
+    btnOneClick = root.findViewById(R.id.btnOneClick);
+    btnOneClickCancel = root.findViewById(R.id.btnOneClickCancel);
+    btnOneClickExport = root.findViewById(R.id.btnOneClickExport);
+    btnOneClickInspect = root.findViewById(R.id.btnOneClickInspect);
+    btnOneClickAgain = root.findViewById(R.id.btnOneClickAgain);
+
+    if (btnOneClick != null) btnOneClick.setOnClickListener(v -> startOneClick());
+    if (btnOneClickCancel != null) btnOneClickCancel.setOnClickListener(v -> cancelOneClick());
+    if (btnOneClickExport != null) btnOneClickExport.setOnClickListener(v -> {
+      if (oneClickKeep == null || oneClickKeep.isEmpty()) { toast("没有可导出的书源"); return; }
+      saveShareFile(oneClickKeep);
+    });
+    if (btnOneClickInspect != null) btnOneClickInspect.setOnClickListener(v -> showOneClickDead());
+    if (btnOneClickAgain != null) btnOneClickAgain.setOnClickListener(v -> startOneClick());
+  }
+
+  /** 切换一键卡片的三种状态：空闲 / 运行 / 结果。 */
+  private void setOneClickState(int which) {
+    if (boxOneClickIdle == null) return;
+    boxOneClickIdle.setVisibility(which == 0 ? View.VISIBLE : View.GONE);
+    boxOneClickRunning.setVisibility(which == 1 ? View.VISIBLE : View.GONE);
+    boxOneClickResult.setVisibility(which == 2 ? View.VISIBLE : View.GONE);
+  }
+
+  private void showOneClickRunning(String stage, String detail, int percent) {
+    setOneClickState(1);
+    tvOneClickStage.setText(stage);
+    tvOneClickDetail.setText(detail == null ? "" : detail);
+    pbOneClick.setProgressCompat(Math.max(0, Math.min(100, percent)), false);
+  }
+
+  private void resetOneClickIdle() {
+    oneClickActive = false;
+    setOneClickState(0);
+    if (btnOneClick != null) btnOneClick.setEnabled(true);
+  }
+
+  /**
+   * 一键处理主流程：去重 → 查死站 → 出结论。
+   *
+   * <p>用「快速模式」查站点存活：快速模式只跑搜索+详情两步，比全量五步快得多，
+   * 而判断「站是不是没了」只需要能连上就行。超时的源会被归入「站还在」并保留，
+   * 所以设短超时不会导致误删。
+   */
+  private void startOneClick() {
+    if (state.isFetchRunning() || state.isCheckRunning() || oneClickActive) {
+      toast("已有任务在运行，请先等它结束");
+      return;
+    }
+    final List<SourceRecord> all;
+    synchronized (buckets) { all = buckets.all(); }
+    if (all.isEmpty()) {
+      toast("请先导入书源：点上面的「选择 JSON 文件」");
+      return;
+    }
+
+    oneClickActive = true;
+    setOneClickState(1);
+    showOneClickRunning("正在去重…", "共 " + all.size() + " 条", 0);
+
+    // 去重是毫秒级，同步算完再进入联网检查，避免异步代际守卫把结果作废
+    DedupeResult deduped = DedupeEngine.run(all, mode, cleanNames, true);
+    result = new DedupeResult(all.size(), deduped.getRetained(),
+        deduped.getDuplicateGroups(), deduped.getInvalid());
+    partial = false;
+    refreshDedupeStats();
+    renderKindExportSwitches();
+    refreshExportPreview();
+
+    final List<SourceRecord> targets = new ArrayList<>(result.getRetained());
+    if (targets.isEmpty()) {
+      oneClickActive = false;
+      resetOneClickIdle();
+      toast("去重后没有剩余书源");
+      return;
+    }
+
+    CheckSourceSettings st = new CheckSourceSettings();
+    st.quickMode = true;          // 只跑搜索+详情，够判断站是否存活
+    st.timeoutSeconds = 60;       // 超时会归入「站还在」并保留，不会误删
+    st.concurrency = Math.max(4, Math.min(16, concurrency));
+    st.normalize();
+
+    showOneClickRunning("正在检查站点能不能连上…", "0 / " + targets.size(), 0);
+    runCheck(st, targets, interrupted -> {
+      if (state.isDestroyed() || isFinishing()) return;
+      if (interrupted) {
+        oneClickActive = false;
+        resetOneClickIdle();
+        toast("一键处理被中断，请重试");
+        return;
+      }
+      showOneClickResult();
+    });
+  }
+
+  /** 取消一键处理（同时停掉正在跑的校验引擎）。 */
+  private void cancelOneClick() {
+    if (checkEngine != null) checkEngine.cancel();
+    state.setDiscard(false);
+    oneClickActive = false;
+    resetOneClickIdle();
+    toast("已取消");
+  }
+
+  /** 把校验结果翻译成「人话结论」，而不是技术错误码。 */
+  private void showOneClickResult() {
+    oneClickActive = false;
+    final UsabilityBuckets b = UsabilityBuckets.split(checkResults);
+    oneClickBuckets = b;
+
+    // 「保留」= 去重后保留的全部减去「站点真的没了」的那批。
+    // 这样超时/未检查到的源也会留在保留集合里（宁可多留，不可误删）。
+    Set<String> deadUrls = b.deadUrls();
+    List<SourceRecord> keep = new ArrayList<>();
+    if (result != null) {
+      for (SourceRecord s : result.getRetained()) {
+        if (s.getUrl() == null || !deadUrls.contains(s.getUrl())) keep.add(s);
+      }
+    }
+    oneClickKeep = keep;
+    oneClickDead = new ArrayList<>(b.siteDead);
+
+    StringBuilder sb = new StringBuilder();
+    sb.append("检查了 ").append(result == null ? 0 : result.getRetained().size())
+        .append(" 条书源：\n\n");
+    sb.append("✅ 现在就能用            ").append(b.usable.size()).append(" 条\n");
+    sb.append("⚠️ 站还在，只是规则失效   ").append(b.siteAlive.size()).append(" 条\n");
+    sb.append("     换代理可能有用，或等作者更新规则，建议保留\n\n");
+    sb.append("❌ 站点真的没了           ").append(b.siteDead.size()).append(" 条\n");
+    sb.append("     域名已不存在或服务器拒绝连接，删掉不心疼\n");
+    if (!b.unknown.isEmpty()) {
+      sb.append("\n❓ 其他                   ").append(b.unknown.size()).append(" 条\n");
+    }
+    sb.append("\n建议保留 ").append(keep.size()).append(" 条。");
+    tvOneClickSummary.setText(sb.toString());
+
+    btnOneClickExport.setText("导出这 " + keep.size() + " 条");
+    btnOneClickExport.setEnabled(!keep.isEmpty());
+    btnOneClickInspect.setText("看看删掉的 " + b.siteDead.size() + " 条是哪些");
+    btnOneClickInspect.setEnabled(!b.siteDead.isEmpty());
+
+    setOneClickState(2);
+  }
+
+  /**
+   * 把校验引擎的技术用语翻译成用户看得懂的话。
+   *
+   * <p>「网站失效」「js失效」是引擎内部判断步骤的名字，普通用户看到只会困惑。
+   * 这里只做展示层的翻译，不改引擎输出的原始 message（那是排障依据）。
+   */
+  static String humanReason(String msg) {
+    if (msg == null || msg.trim().isEmpty()) return "连不上这个站";
+    String m = msg;
+    m = m.replace("网站失效", "连不上站点");
+    m = m.replace("搜索失效", "搜不到书");
+    m = m.replace("js失效", "页面打不开");
+    m = m.replace("发现失效", "分类页打不开");
+    m = m.replace("详情失效", "书页打不开");
+    m = m.replace("目录失效", "目录读不到");
+    m = m.replace("正文失效", "正文读不到");
+    m = m.replaceAll("路径不存在（404，站点在线）", "网址变了（站还在）");
+    m = m.replace("超时", "响应太慢");
+    return m;
+  }
+  /** 「看看删掉的是哪些」：列出被判为站点已死的书源，让用户能自己复核。 */
+  private void showOneClickDead() {
+    if (oneClickDead == null || oneClickDead.isEmpty()) { toast("没有被判为站点已死的书源"); return; }
+    StringBuilder sb = new StringBuilder();
+    int n = 0;
+    for (CheckSourceResult r : oneClickDead) {
+      if (n++ >= 30) { sb.append("\n…还有 ").append(oneClickDead.size() - 30).append(" 条"); break; }
+      String name = r.source == null || r.source.getName() == null ? "(无名)" : r.source.getName();
+      sb.append("· ").append(name)
+          .append("  ").append(r.source == null ? "" : r.source.getUrl())
+          .append("\n   ").append(humanReason(r.message)).append("\n");
+    }
+    new MaterialAlertDialogBuilder(this)
+        .setTitle("站点真的没了的 " + oneClickDead.size() + " 条")
+        .setMessage(sb.toString().trim())
+        .setNegativeButton("关闭", null)
+        .setPositiveButton("导出这 " + oneClickDead.size() + " 条（留档）", (d, w) -> {
+          List<SourceRecord> dead = new ArrayList<>();
+          for (CheckSourceResult r : oneClickDead) if (r.source != null) dead.add(r.source);
+          if (dead.isEmpty()) { toast("没有可导出的记录"); return; }
+          saveShareFile(dead);
+        })
+        .show();
   }
 
   private void renderCheckStats() {

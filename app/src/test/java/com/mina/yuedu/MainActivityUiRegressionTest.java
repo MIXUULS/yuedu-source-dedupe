@@ -286,6 +286,58 @@ public class MainActivityUiRegressionTest {
     assertTrue("清空后会话文件必须被删除，否则重启会复活书源", !sessionFile.exists());
   }
 
+  /**
+   * 一键处理卡片的三种状态切换。
+   *
+   * <p>这是给「不懂技术、只想一键清理」的用户准备的入口，
+   * 状态机必须干净：空闲 → 运行 → 结果，不能同时显示两块。
+   */
+  @Test
+  public void oneClickCard_switchesBetweenThreeStates() throws Exception {
+    View idle = activity.findViewById(R.id.boxOneClickIdle);
+    View running = activity.findViewById(R.id.boxOneClickRunning);
+    View result = activity.findViewById(R.id.boxOneClickResult);
+
+    // 初始：只显示空闲态
+    assertEquals(View.VISIBLE, idle.getVisibility());
+    assertEquals(View.GONE, running.getVisibility());
+    assertEquals(View.GONE, result.getVisibility());
+
+    // 切到运行态
+    invokePrivate("showOneClickRunning", new Class[]{String.class, String.class, int.class},
+        "正在去重…", "共 10 条", 0);
+    assertEquals(View.GONE, idle.getVisibility());
+    assertEquals(View.VISIBLE, running.getVisibility());
+    assertEquals(View.GONE, result.getVisibility());
+
+    // 切到结果态
+    invokePrivateNoArg("setOneClickState", new Class[]{int.class}, 2);
+    assertEquals(View.GONE, idle.getVisibility());
+    assertEquals(View.GONE, running.getVisibility());
+    assertEquals(View.VISIBLE, result.getVisibility());
+
+    // 退回空闲
+    invokePrivate("resetOneClickIdle");
+    assertEquals(View.VISIBLE, idle.getVisibility());
+    assertEquals(View.GONE, running.getVisibility());
+    assertEquals(View.GONE, result.getVisibility());
+  }
+
+  /** 没导入任何书源时点一键处理：应只提示，不进入运行态。 */
+  @Test
+  public void oneClick_withoutSources_staysIdle() throws Exception {
+    // 清空数据
+    invokePrivate("clearAll");
+
+    invokePrivate("startOneClick");
+    ShadowLooper.idleMainLooper();
+
+    assertEquals("没有书源时应停在空闲态",
+        View.VISIBLE, activity.findViewById(R.id.boxOneClickIdle).getVisibility());
+    assertEquals("不该进入运行态",
+        View.GONE, activity.findViewById(R.id.boxOneClickRunning).getVisibility());
+  }
+
   private Dialog latestDialog() {
     List<Dialog> dialogs = ShadowDialog.getShownDialogs();
     if (dialogs == null || dialogs.isEmpty()) return null;
@@ -322,6 +374,18 @@ public class MainActivityUiRegressionTest {
     raw.put("ruleSearch", ruleSearch);
     if (type != null) raw.put("bookSourceType", type);
     return new SourceRecord(order, name, url, raw);
+  }
+
+  private void invokePrivate(String name, Class<?>[] types, Object... args) throws Exception {
+    java.lang.reflect.Method m = MainActivity.class.getDeclaredMethod(name, types);
+    m.setAccessible(true);
+    m.invoke(activity, args);
+  }
+
+  private void invokePrivateNoArg(String name, Class<?>[] types, Object... args) throws Exception {
+    java.lang.reflect.Method m = MainActivity.class.getDeclaredMethod(name, types);
+    m.setAccessible(true);
+    m.invoke(activity, args);
   }
 
   private void invokePrivate(String name) throws Exception {
