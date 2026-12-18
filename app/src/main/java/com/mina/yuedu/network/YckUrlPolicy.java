@@ -9,18 +9,28 @@ public final class YckUrlPolicy {
       "css","js"));
   private YckUrlPolicy(){}
   public static boolean allowed(String raw){
-    try{ String h=new URL(raw).getHost().toLowerCase(Locale.ROOT); return hostOk(h);}catch(Exception e){return false;}
+    try{
+      URL u = new URL(raw);
+      if (!httpOrHttps(u)) return false;
+      String h=u.getHost().toLowerCase(Locale.ROOT);
+      return hostOk(h);
+    }catch(Exception e){return false;}
   }
   /** YCK 域本身，或第三方域的常见静态资源（图片/字体/css/js），允许加载；其余（含 json）拦截。 */
   public static boolean staticResource(String raw){
     try{
       URL u = new URL(raw);
+      if (!httpOrHttps(u)) return false;
       if (allowed(raw)) return true;
       String path = u.getPath();
       int dot = path.lastIndexOf('.');
       if (dot < 0 || dot == path.length() - 1) return false;
       return STATIC_EXT.contains(path.substring(dot + 1).toLowerCase(Locale.ROOT));
     }catch(Exception e){ return false; }
+  }
+  private static boolean httpOrHttps(URL u) {
+    String protocol = u.getProtocol();
+    return "http".equalsIgnoreCase(protocol) || "https".equalsIgnoreCase(protocol);
   }
   private static boolean hostOk(String h){
     return eqOrSub(h,"yckceo.vip")||eqOrSub(h,"yckceo.com")||eqOrSub(h,"yck2026.fun")||eqOrSub(h,"yck2026.top");

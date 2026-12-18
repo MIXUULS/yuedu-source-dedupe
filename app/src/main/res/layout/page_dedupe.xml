@@ -11,7 +11,7 @@
         android:layout_height="wrap_content"
         android:orientation="vertical"
         android:paddingStart="16dp"
-        android:paddingTop="28dp"
+        android:paddingTop="18dp"
         android:paddingEnd="16dp"
         android:paddingBottom="16dp">
 
@@ -22,6 +22,8 @@
         <com.google.android.material.card.MaterialCardView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
+            app:cardBackgroundColor="@color/md_theme_surface"
+            app:cardCornerRadius="18dp"
             app:cardElevation="2dp"
             app:cardUseCompatPadding="true"
             app:strokeColor="@color/md_theme_primary"
@@ -156,8 +158,12 @@
         <com.google.android.material.card.MaterialCardView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
+            app:cardBackgroundColor="@color/md_theme_surface"
+            app:cardCornerRadius="18dp"
             app:cardElevation="1dp"
-            app:cardUseCompatPadding="true">
+            app:cardUseCompatPadding="true"
+            app:strokeColor="@color/ledger_rule"
+            app:strokeWidth="1dp">
 
             <LinearLayout
                 android:layout_width="match_parent"
@@ -229,8 +235,12 @@
         <com.google.android.material.card.MaterialCardView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
+            app:cardBackgroundColor="@color/md_theme_surface"
+            app:cardCornerRadius="18dp"
             app:cardElevation="1dp"
-            app:cardUseCompatPadding="true">
+            app:cardUseCompatPadding="true"
+            app:strokeColor="@color/ledger_rule"
+            app:strokeWidth="1dp">
 
             <LinearLayout
                 android:layout_width="match_parent"
@@ -399,8 +409,12 @@
         <com.google.android.material.card.MaterialCardView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
+            app:cardBackgroundColor="@color/md_theme_surface"
+            app:cardCornerRadius="18dp"
             app:cardElevation="1dp"
-            app:cardUseCompatPadding="true">
+            app:cardUseCompatPadding="true"
+            app:strokeColor="@color/ledger_rule"
+            app:strokeWidth="1dp">
 
             <LinearLayout
                 android:layout_width="match_parent"
@@ -446,7 +460,11 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:visibility="gone"
-            app:cardUseCompatPadding="true">
+            app:cardBackgroundColor="@color/md_theme_surface"
+            app:cardCornerRadius="18dp"
+            app:cardUseCompatPadding="true"
+            app:strokeColor="@color/ledger_rule"
+            app:strokeWidth="1dp">
 
             <LinearLayout
                 android:layout_width="match_parent"
@@ -752,7 +770,11 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:visibility="gone"
-            app:cardUseCompatPadding="true">
+            app:cardBackgroundColor="@color/md_theme_surface"
+            app:cardCornerRadius="18dp"
+            app:cardUseCompatPadding="true"
+            app:strokeColor="@color/ledger_rule"
+            app:strokeWidth="1dp">
 
             <LinearLayout
                 android:layout_width="match_parent"

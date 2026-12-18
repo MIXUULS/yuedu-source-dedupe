@@ -176,7 +176,7 @@ txtshuku.info  ← liudatxt.net / txtshuku.org / liudatxt.la / liudatxt.com
 
 | | |
 |---|---|
-| 当前版本 | **v3.7.7** (versionCode 317) |
+| 当前版本 | **v3.8.0** (versionCode 318) |
 | 安装包 | ~1.95 MB（R8 压缩 + 正式签名） |
 | 系统要求 | Android 7.0+ (minSdk 24) |
 | 对比上游 | 上游 v3.0.5 约 6.8 MB |
@@ -206,7 +206,7 @@ releaseKeyAlias=yuedu
 **测试**：
 
 ```bash
-./gradlew testDebugUnitTest    # 798 项单元测试
+./gradlew testDebugUnitTest    # 804 项单元测试
 ./gradlew lintDebug            # Lint 检查
 ```
 </details>

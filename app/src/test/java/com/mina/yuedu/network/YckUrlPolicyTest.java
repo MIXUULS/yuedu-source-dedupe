@@ -63,6 +63,12 @@ public class YckUrlPolicyTest {
     assertFalse(YckUrlPolicy.allowed("javascript:alert(1)"));
   }
 
+  @Test public void rejectsNonHttpSchemesEvenWhenHostIsAllowed() {
+    assertFalse(YckUrlPolicy.allowed("file://yckceo.com/page.html"));
+    assertFalse(YckUrlPolicy.allowed("ftp://yckceo.com/page.html"));
+    assertFalse(YckUrlPolicy.allowed("file:///android_asset/collect.js"));
+  }
+
   // ══════════════ 静态资源例外 ══════════════
 
   /** 第三方静态资源（图片/字体/css/js）允许，否则页面显示不出来。 */
@@ -91,6 +97,11 @@ public class YckUrlPolicyTest {
     assertFalse(YckUrlPolicy.staticResource(null));
     assertFalse(YckUrlPolicy.staticResource("https://a.com/noext"));
     assertFalse(YckUrlPolicy.staticResource("https://a.com/"));
+  }
+
+  @Test public void staticResourceRejectsNonHttpSchemes() {
+    assertFalse(YckUrlPolicy.staticResource("file:///android_asset/collect.js"));
+    assertFalse(YckUrlPolicy.staticResource("ftp://cdn.other.com/collect.js"));
   }
 
   // ══════════════ 可收集链接 ══════════════

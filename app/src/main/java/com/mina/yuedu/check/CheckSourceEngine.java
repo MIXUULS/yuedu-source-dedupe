@@ -5,6 +5,7 @@ import com.mina.yuedu.core.UrlNormalizer;
 import com.mina.yuedu.core.V2FieldAdapter;
 import com.mina.yuedu.model.SourceRecord;
 import com.mina.yuedu.network.SystemProxy;
+import java.net.Proxy;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashSet;
@@ -29,6 +30,22 @@ import java.util.concurrent.TimeoutException;
  * marked js失效 when URL construction requires JS and no static URL remains.
  */
 public final class CheckSourceEngine {
+  interface Probe {
+    HttpProbe.Response fetch(AnalyzeUrlLite req, Map<String, String> headers, int timeoutMs) throws Exception;
+    HttpProbe.Response fetch(AnalyzeUrlLite req, Map<String, String> headers, int timeoutMs, Proxy proxy) throws Exception;
+    void cancelAll();
+  }
+
+  private static final Probe REAL_PROBE = new Probe() {
+    @Override public HttpProbe.Response fetch(AnalyzeUrlLite req, Map<String, String> headers, int timeoutMs) throws Exception {
+      return HttpProbe.fetch(req, headers, timeoutMs);
+    }
+    @Override public HttpProbe.Response fetch(AnalyzeUrlLite req, Map<String, String> headers, int timeoutMs, Proxy proxy) throws Exception {
+      return HttpProbe.fetch(req, headers, timeoutMs, proxy);
+    }
+    @Override public void cancelAll() { HttpProbe.cancelAll(); }
+  };
+
   public interface Listener {
     void onProgress(int done, int total, String currentName);
     void onItem(CheckSourceResult result);
@@ -38,13 +55,19 @@ public final class CheckSourceEngine {
   private final ExecutorService pool;
   /** 共享的 doCheck 执行池：避免每校验一个书源就新建一个线程池（万级书源时开销巨大）。 */
   private final ExecutorService doCheckPool;
+  private final Probe probe;
   private final Set<Future<?>> runningChecks = Collections.synchronizedSet(new HashSet<>());
   private volatile boolean cancelled;
 
   public CheckSourceEngine(int concurrency) {
+    this(concurrency, REAL_PROBE);
+  }
+
+  CheckSourceEngine(int concurrency, Probe probe) {
     int n = Math.max(1, Math.min(CheckSourceSettings.MAX_CONCURRENCY, concurrency));
     pool = Executors.newFixedThreadPool(n);
     doCheckPool = Executors.newFixedThreadPool(n);
+    this.probe = probe;
   }
 
   public boolean isCancelled() { return cancelled; }
@@ -55,7 +78,7 @@ public final class CheckSourceEngine {
       for (Future<?> future : new ArrayList<>(runningChecks)) future.cancel(true);
       runningChecks.clear();
     }
-    HttpProbe.cancelAll();
+    probe.cancelAll();
     // 不在这里 shutdownNow：队列任务需要启动后看到 cancelled 并递减 latch，
     // 否则 checkAll 会永久等待尚未开始的任务。
   }
@@ -101,7 +124,7 @@ public final class CheckSourceEngine {
     } finally {
       pool.shutdownNow();
       doCheckPool.shutdownNow();
-      HttpProbe.cancelAll();
+      probe.cancelAll();
     }
     listener.onFinished(new ArrayList<>(out));
   }
@@ -201,9 +224,9 @@ public final class CheckSourceEngine {
   }
 
   /** 内容级代理回退：直连返回了 HTTP 200-499 但内容不正确（被墙/污染），自动用系统代理重试一次。 */
-  private static HttpProbe.Response retryWithProxy(HttpProbe.Response r, AnalyzeUrlLite req, Map<String, String> headers, int timeoutMs) {
+  private HttpProbe.Response retryWithProxy(HttpProbe.Response r, AnalyzeUrlLite req, Map<String, String> headers, int timeoutMs) {
     if (r.httpOk() && SystemProxy.get() != null) {
-      try { return HttpProbe.fetch(req, headers, timeoutMs, SystemProxy.get()); }
+      try { return probe.fetch(req, headers, timeoutMs, SystemProxy.get()); }
       catch (Exception ignored) {}
     }
     return r;
@@ -233,7 +256,7 @@ public final class CheckSourceEngine {
     // 只有 DNS 失败 / 连接被拒才记「网站失效」，其余记成「站点在线但…」供用户判断。
     try {
       AnalyzeUrlLite baseReq = AnalyzeUrlLite.parse(base, base, settings.keyword, 1);
-      HttpProbe.Response br = HttpProbe.fetch(baseReq, headers, Math.min(stepTimeout, 10000));
+      HttpProbe.Response br = probe.fetch(baseReq, headers, Math.min(stepTimeout, 10000));
       SiteLiveness.Verdict live = SiteLiveness.fromStatusCode(br.code);
       if (live == SiteLiveness.Verdict.DEAD) {
         bad.add("网站失效");
@@ -268,7 +291,7 @@ public final class CheckSourceEngine {
         } else if (!ResultInspect.hasRule(ruleSearch) && !req.usesJs) {
           // still try network if URL exists
           try {
-            HttpProbe.Response r = HttpProbe.fetch(req, headers, stepTimeout);
+            HttpProbe.Response r = probe.fetch(req, headers, stepTimeout);
             ResultInspect.Hit hit = ResultInspect.inspectListPage(r.body, r.finalUrl != null ? r.finalUrl : base);
             // 内容级代理回退：直连内容不正确（被墙/污染），自动走系统代理重试
             if (!hit.ok) {
@@ -282,7 +305,7 @@ public final class CheckSourceEngine {
           }
         } else {
           try {
-            HttpProbe.Response r = HttpProbe.fetch(req, headers, stepTimeout);
+            HttpProbe.Response r = probe.fetch(req, headers, stepTimeout);
             ResultInspect.Hit hit = ResultInspect.inspectListPage(r.body, r.finalUrl != null ? r.finalUrl : base);
             // 内容级代理回退
             if (!hit.ok) {
@@ -310,7 +333,7 @@ public final class CheckSourceEngine {
           bad.add("js失效");
         } else {
           try {
-            HttpProbe.Response r = HttpProbe.fetch(req, headers, stepTimeout);
+            HttpProbe.Response r = probe.fetch(req, headers, stepTimeout);
             ResultInspect.Hit hit = ResultInspect.inspectListPage(r.body, r.finalUrl != null ? r.finalUrl : base);
             // 内容级代理回退
             if (!hit.ok) {
@@ -344,7 +367,7 @@ public final class CheckSourceEngine {
       } else if (bookUrl != null) {
         try {
           AnalyzeUrlLite req = AnalyzeUrlLite.parse(bookUrl, base, settings.keyword, 1);
-          HttpProbe.Response r = HttpProbe.fetch(req, headers, stepTimeout);
+          HttpProbe.Response r = probe.fetch(req, headers, stepTimeout);
           ResultInspect.Hit hit = ResultInspect.inspectBookPage(r.body);
           // 内容级代理回退
           if (!hit.ok) {
@@ -380,7 +403,7 @@ public final class CheckSourceEngine {
       } else if (tocUrl != null) {
         try {
           AnalyzeUrlLite req = AnalyzeUrlLite.parse(tocUrl, base, settings.keyword, 1);
-          HttpProbe.Response r = HttpProbe.fetch(req, headers, stepTimeout);
+          HttpProbe.Response r = probe.fetch(req, headers, stepTimeout);
           ResultInspect.Hit hit = ResultInspect.inspectListPage(r.body, r.finalUrl != null ? r.finalUrl : tocUrl);
           // 内容级代理回退
           if (!hit.ok) {
@@ -403,7 +426,7 @@ public final class CheckSourceEngine {
       } else if (chapterUrl != null) {
         try {
           AnalyzeUrlLite req = AnalyzeUrlLite.parse(chapterUrl, base, settings.keyword, 1);
-          HttpProbe.Response r = HttpProbe.fetch(req, headers, stepTimeout);
+          HttpProbe.Response r = probe.fetch(req, headers, stepTimeout);
           ResultInspect.Hit hit = ResultInspect.inspectContent(r.body, kind);
           // 内容级代理回退
           if (!hit.ok) {
